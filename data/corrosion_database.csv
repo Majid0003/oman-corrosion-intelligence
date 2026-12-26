@@ -1,0 +1,1 @@
+timestamp,location_id,location_name,latitude,longitude,humidity_percent,temperature_c,dew_point_c,wind_speed_kmh,risk_score,estimated_iso_9223_category

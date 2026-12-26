@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07131d">
+  <meta name="description" content="التوأم الرقمي لمراقبة أصول التآكل في المناطق الصناعية العُمانية">
+  <title>رِصد | التوأم الرقمي للتآكل</title>
+  <link href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css" rel="stylesheet">
+  <script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #07131d;
+      --panel: #0d1d29;
+      --panel-raised: #122633;
+      --border: rgba(164, 193, 210, .13);
+      --muted: #91a7b5;
+      --text: #edf5f8;
+      --green: #10b981;
+      --yellow: #f59e0b;
+      --red: #ef4444;
+      font-family: Tahoma, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--bg); color: var(--text); }
+    button, input { font: inherit; }
+    button { color: inherit; }
+    .app { min-height: 100vh; display: grid; grid-template-rows: auto 1fr; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 14px 24px; background: #091923; border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px;
+      background: linear-gradient(145deg, #0c8069, #145b77); font-size: 21px;
+    }
+    .brand h1 { margin: 0; font-size: 17px; font-weight: 700; }
+    .brand p, .top-meta { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+    .top-meta { display: flex; align-items: center; gap: 8px; margin: 0; }
+    .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 12px #10b98188; }
+    main { min-height: 0; display: grid; grid-template-columns: 295px minmax(0, 1fr); }
+    aside {
+      z-index: 2; display: flex; flex-direction: column; gap: 17px; padding: 20px 17px;
+      background: var(--panel); border-left: 1px solid var(--border); overflow-y: auto;
+    }
+    .section-title { margin: 0 0 10px; color: var(--muted); font-size: 11px; font-weight: 600; }
+    .summary-card { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: #102430; }
+    .summary-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .summary-name { font-size: 13px; font-weight: 700; }
+    .badge {
+      padding: 4px 8px; border-radius: 99px; color: #86efc4; background: #10b9811b;
+      font-size: 10px; white-space: nowrap;
+    }
+    .summary-caption { margin-top: 9px; color: var(--muted); font-size: 11px; line-height: 1.7; }
+    .locations { display: grid; gap: 7px; }
+    .location-button {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 100%; padding: 10px 11px; text-align: right; cursor: pointer;
+      border: 1px solid transparent; border-radius: 9px; background: transparent;
+      color: #c7d5dc; font-size: 11px; transition: .18s ease;
+    }
+    .location-button:hover, .location-button[aria-current="true"] { border-color: #287a79; background: #123139; color: white; }
+    .location-button small { color: var(--muted); font-size: 10px; white-space: nowrap; }
+    .legend { display: grid; gap: 10px; }
+    .legend-row { display: flex; align-items: center; gap: 9px; color: #cad6dc; font-size: 11px; }
+    .legend-swatch { width: 10px; height: 10px; border-radius: 50%; }
+    .legend-note { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
+    .map-area { min-width: 0; min-height: 550px; position: relative; }
+    #map { position: absolute; inset: 0; }
+    .map-heading {
+      position: absolute; z-index: 1; top: 18px; right: 18px; max-width: min(440px, calc(100% - 36px));
+      padding: 12px 15px; border: 1px solid var(--border); border-radius: 11px;
+      background: #0b1a24eF; backdrop-filter: blur(10px); pointer-events: none;
+    }
+    .map-heading strong { display: block; font-size: 13px; }
+    .map-heading span { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; }
+    .map-controls { position: absolute; z-index: 1; top: 18px; left: 18px; display: flex; gap: 7px; }
+    .control-button {
+      padding: 9px 12px; border: 1px solid #a4c1d244; border-radius: 8px;
+      background: #0b1a24eF; cursor: pointer; font-size: 11px;
+    }
+    .control-button:hover { background: #17303c; }
+    .timeline {
+      position: absolute; z-index: 1; right: 50%; bottom: 18px; transform: translateX(50%);
+      display: flex; align-items: center; gap: 13px; width: min(590px, calc(100% - 34px));
+      padding: 13px 16px; border: 1px solid var(--border); border-radius: 12px;
+      background: #0b1a24ed; backdrop-filter: blur(10px);
+    }
+    .timeline-label { min-width: 67px; }
+    .timeline-label strong { display: block; font-size: 12px; }
+    .timeline-label span { color: var(--muted); font-size: 10px; }
+    .timeline input { min-width: 0; flex: 1; accent-color: #25c5a1; cursor: pointer; }
+    .quarter { min-width: 27px; color: #c1d0d7; font-size: 11px; text-align: center; }
+    .maplibregl-popup-content {
+      min-width: 220px; padding: 14px; border: 1px solid #2b4958; border-radius: 11px;
+      background: #0c1b25; color: var(--text); font-family: Tahoma, Arial, sans-serif;
+    }
+    .maplibregl-popup-tip { border-top-color: #0c1b25 !important; border-bottom-color: #0c1b25 !important; }
+    .popup-title { margin-bottom: 9px; font-weight: 700; font-size: 13px; }
+    .popup-state { display: inline-block; margin-bottom: 8px; padding: 3px 7px; border-radius: 20px; font-size: 10px; }
+    .popup-row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--border); font-size: 10px; }
+    .popup-row span:first-child { color: var(--muted); }
+    .disclaimer {
+      position: absolute; z-index: 1; bottom: 85px; left: 18px; max-width: 240px;
+      padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+      background: #0b1a24d9; color: #bbccd4; font-size: 9px; line-height: 1.6;
+    }
+    .maplibregl-ctrl-group { overflow: hidden; border: 1px solid var(--border) !important; background: #102430 !important; }
+    .maplibregl-ctrl-group button { filter: invert(.85); }
+    @media (max-width: 760px) {
+      .topbar { padding: 11px 14px; }
+      .top-meta { font-size: 0; }
+      main { grid-template-columns: 1fr; grid-template-rows: auto minmax(470px, 1fr); }
+      aside { order: 2; padding: 15px; border-top: 1px solid var(--border); border-left: 0; overflow: visible; }
+      .map-area { order: 1; min-height: 520px; }
+      .locations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .map-heading { top: 12px; right: 12px; }
+      .map-controls { top: 12px; left: 12px; }
+      .control-button { padding: 8px; }
+      .disclaimer { bottom: 86px; left: 10px; max-width: 170px; }
+      .timeline { bottom: 10px; gap: 8px; padding: 11px; }
+    }
+    @media (max-width: 390px) {
+      .brand p { font-size: 10px; }
+      .timeline { gap: 5px; }
+      .quarter { min-width: 22px; font-size: 10px; }
+      .timeline-label { min-width: 55px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">◈</div>
+        <div><h1>رِصد | ذكاء التآكل</h1><p>التوأم الرقمي للأصول الصناعية العُمانية</p></div>
+      </div>
+      <div class="top-meta"><span class="live-dot" aria-hidden="true"></span> نموذج تفاعلي • ميناء صحار</div>
+    </header>
+    <main>
+      <aside aria-label="لوحة معلومات المناطق">
+        <section>
+          <h2 class="section-title">موقع التوأم الرقمي</h2>
+          <div class="summary-card">
+            <div class="summary-top"><span class="summary-name">ميناء صحار الصناعي</span><span class="badge">مراقبة الأصول</span></div>
+            <div class="summary-caption">مجسمات توضيحية للخزانات وخطوط الأنابيب. اختر أصلاً على الخريطة لعرض سجل فحصه.</div>
+          </div>
+        </section>
+        <section>
+          <h2 class="section-title">انتقال سريع • المناطق الصناعية</h2>
+          <div class="locations" id="locations" aria-label="المناطق الصناعية"></div>
+        </section>
+        <section>
+          <h2 class="section-title">دليل حالة التآكل</h2>
+          <div class="legend">
+            <div class="legend-row"><span class="legend-swatch" style="background:var(--green)"></span>سليم • لا يحتاج صيانة</div>
+            <div class="legend-row"><span class="legend-swatch" style="background:var(--yellow)"></span>تآكل سطحي مبكر • مراقبة دورية</div>
+            <div class="legend-row"><span class="legend-swatch" style="background:var(--red)"></span>حرج / CUI • تدخل فوري</div>
+          </div>
+        </section>
+        <p class="legend-note">بيانات الفحص المعروضة في الخريطة تجريبية لتوضيح الواجهة، وليست قياسات حقلية.</p>
+      </aside>
+      <section class="map-area" aria-label="الخريطة ثلاثية الأبعاد">
+        <div id="map" role="application" aria-label="خريطة تفاعلية للأصول الصناعية"></div>
+        <div class="map-heading"><strong id="active-location">ميناء صحار الصناعي والمنطقة الحرة</strong><span>مجسمات ثلاثية الأبعاد • إمالة 60°</span></div>
+        <div class="map-controls">
+          <button class="control-button" id="style-toggle" type="button" aria-label="التبديل بين الخريطة الداكنة والفضائية">عرض فضائي</button>
+          <button class="control-button" id="reset-view" type="button">إعادة التوسيط</button>
+        </div>
+        <div class="disclaimer">عرض تجريبي للأصول والفحوصات؛ يتطلب التشغيل الميداني ربطه ببيانات أصل موثقة.</div>
+        <div class="timeline" dir="rtl">
+          <div class="timeline-label"><strong>الفحص الموسمي</strong><span id="quarter-caption">الربع الأول</span></div>
+          <input id="timeline" type="range" min="0" max="3" step="1" value="0" aria-label="اختر الربع السنوي">
+          <div class="quarter" aria-hidden="true">Q1</div><div class="quarter" aria-hidden="true">Q2</div>
+          <div class="quarter" aria-hidden="true">Q3</div><div class="quarter" aria-hidden="true">Q4</div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script>
+    (() => {
+      "use strict";
+      const locations = [
+        { id: "sohar-port", name: "ميناء صحار الصناعي والمنطقة الحرة", short: "ميناء صحار", coordinates: [56.6186, 24.4961], zoom: 15 },
+        { id: "sohar-madayn", name: "منطقة صحار الصناعية - مدائن", short: "صحار - مدائن", coordinates: [56.6311, 24.3642], zoom: 13 },
+        { id: "duqm", name: "المنطقة الاقتصادية الخاصة بالدقم", short: "الدقم", coordinates: [57.7047, 19.6643], zoom: 12 },
+        { id: "sur", name: "المنطقة الصناعية بصور", short: "صور", coordinates: [59.5289, 22.5667], zoom: 13 },
+        { id: "rusayl", name: "منطقة الرسيل الصناعية - مدائن", short: "الرسيل", coordinates: [58.1917, 23.5686], zoom: 13 },
+        { id: "seeb", name: "السيب / مسقط الساحلية", short: "السيب / مسقط", coordinates: [58.1891, 23.6703], zoom: 12 }
+      ];
+      const quarters = ["الربع الأول", "الربع الثاني", "الربع الثالث", "الربع الرابع"];
+      const colors = { healthy: "#10b981", watch: "#f59e0b", critical: "#ef4444" };
+      const statusText = { healthy: "سليم", watch: "مراقبة دورية", critical: "حرج / CUI" };
+      const assets = [
+        { id: "tank-101", name: "خزان مياه التبريد T-101", kind: "tank", coordinates: [56.6162, 24.4967], radius: .00022,
+          exams: [
+            { status: "healthy", thickness: 18.4, type: "UT", date: "2026-01-18", recommendation: "استمرار الفحص الدوري." },
+            { status: "watch", thickness: 17.8, type: "UT", date: "2026-04-16", recommendation: "إعادة القياس خلال 90 يوماً." },
+            { status: "watch", thickness: 17.1, type: "UT", date: "2026-07-14", recommendation: "فحص موضعي للطلاء ومتابعة السمك." },
+            { status: "critical", thickness: 15.6, type: "Thermography", date: "2026-10-12", recommendation: "تقييم هندسي عاجل وفحص CUI." }
+          ] },
+        { id: "tank-204", name: "خزان تخزين S-204", kind: "tank", coordinates: [56.6201, 24.4973], radius: .00025,
+          exams: [
+            { status: "healthy", thickness: 21.2, type: "UT", date: "2026-01-20", recommendation: "لا يتطلب تدخلاً؛ استمر بالمراقبة." },
+            { status: "healthy", thickness: 20.9, type: "UT", date: "2026-04-18", recommendation: "إعادة الفحص في الدورة القادمة." },
+            { status: "watch", thickness: 19.8, type: "UT", date: "2026-07-16", recommendation: "مراقبة التآكل السطحي." },
+            { status: "watch", thickness: 19.3, type: "UT", date: "2026-10-14", recommendation: "إعادة قياس السمك خلال 90 يوماً." }
+          ] },
+        { id: "tank-310", name: "خزان فصل V-310", kind: "tank", coordinates: [56.6145, 24.4949], radius: .00019,
+          exams: [
+            { status: "watch", thickness: 12.8, type: "Thermography", date: "2026-01-22", recommendation: "مراجعة العزل وفحص مناطق الاشتباه." },
+            { status: "watch", thickness: 12.2, type: "UT", date: "2026-04-20", recommendation: "إجراء فحص UT تأكيدي." },
+            { status: "critical", thickness: 10.1, type: "UT", date: "2026-07-18", recommendation: "تدخل فوري وتقييم صلاحية التشغيل." },
+            { status: "critical", thickness: 9.6, type: "Thermography", date: "2026-10-16", recommendation: "إصلاح موضعي وفحص CUI قبل إعادة التشغيل." }
+          ] },
+        { id: "pipe-a", name: "خط مياه التبريد P-01", kind: "pipe", path: [[56.6145, 24.4949], [56.6162, 24.4967], [56.6201, 24.4973]], radius: .000035,
+          exams: [
+            { status: "healthy", thickness: 8.2, type: "UT", date: "2026-01-24", recommendation: "استمرار الفحص الدوري." },
+            { status: "watch", thickness: 7.8, type: "UT", date: "2026-04-22", recommendation: "فحص الطلاء عند نقاط الدعم." },
+            { status: "watch", thickness: 7.3, type: "UT", date: "2026-07-20", recommendation: "رفع وتيرة قياس السمك." },
+            { status: "critical", thickness: 6.4, type: "Thermography", date: "2026-10-18", recommendation: "فحص عاجل لنقاط CUI والتآكل تحت الدعامات." }
+          ] },
+        { id: "pipe-b", name: "خط النقل الرئيسي P-02", kind: "pipe", path: [[56.6162, 24.4967], [56.6171, 24.4938], [56.6145, 24.4949]], radius: .00004,
+          exams: [
+            { status: "healthy", thickness: 10.6, type: "UT", date: "2026-01-26", recommendation: "لا يحتاج صيانة حالياً." },
+            { status: "healthy", thickness: 10.2, type: "UT", date: "2026-04-24", recommendation: "إعادة الفحص في الربع القادم." },
+            { status: "watch", thickness: 9.7, type: "Thermography", date: "2026-07-22", recommendation: "تحقق من العزل الحراري." },
+            { status: "critical", thickness: 8.3, type: "UT", date: "2026-10-20", recommendation: "تقييم عاجل وجدولة إصلاح وقائي." }
+          ] }
+      ];
+
+      const darkStyle = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
+      const satelliteStyle = {
+        version: 8,
+        sources: {
+          satellite: {
+            type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256, attribution: "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics"
+          }
+        },
+        layers: [{ id: "satellite-base", type: "raster", source: "satellite", paint: { "raster-brightness-max": .9 } }]
+      };
+      const map = new maplibregl.Map({
+        container: "map", style: darkStyle, center: locations[0].coordinates, zoom: 15,
+        pitch: 60, bearing: -18, antialias: true, maxPitch: 70
+      });
+      map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-left");
+      let activeQuarter = 0;
+      let activeLocation = locations[0];
+      let isSatellite = false;
+
+      function circlePolygon(center, radius) {
+        const points = [];
+        for (let index = 0; index <= 32; index += 1) {
+          const angle = (index / 32) * Math.PI * 2;
+          points.push([center[0] + Math.cos(angle) * radius, center[1] + Math.sin(angle) * radius * 1.55]);
+        }
+        return [points];
+      }
+
+      function pipePolygon(path, radius) {
+        const coordinates = [];
+        for (let index = 0; index < path.length - 1; index += 1) {
+          const start = path[index];
+          const end = path[index + 1];
+          const dx = (end[0] - start[0]) * Math.cos(start[1] * Math.PI / 180);
+          const dy = end[1] - start[1];
+          const length = Math.hypot(dx, dy);
+          const ox = -dy / length * radius;
+          const oy = dx / length * radius / Math.cos(start[1] * Math.PI / 180);
+          const section = [
+            [start[0] + ox, start[1] + oy], [end[0] + ox, end[1] + oy],
+            [end[0] - ox, end[1] - oy], [start[0] - ox, start[1] - oy],
+            [start[0] + ox, start[1] + oy]
+          ];
+          coordinates.push({ type: "Feature", properties: { segment: index }, geometry: { type: "Polygon", coordinates: [section] } });
+        }
+        return coordinates;
+      }
+
+      function assetCollection() {
+        const features = [];
+        for (const asset of assets) {
+          const exam = asset.exams[activeQuarter];
+          const properties = {
+            id: asset.id, name: asset.name, kind: asset.kind, status: exam.status,
+            color: colors[exam.status], statusText: statusText[exam.status], thickness: exam.thickness,
+            inspection: exam.type, date: exam.date, recommendation: exam.recommendation
+          };
+          if (asset.kind === "tank") {
+            features.push({
+              type: "Feature", properties: { ...properties, height: 28 + exam.thickness * 2 },
+              geometry: { type: "Polygon", coordinates: circlePolygon(asset.coordinates, asset.radius) }
+            });
+          } else {
+            for (const segment of pipePolygon(asset.path, asset.radius)) {
+              features.push({
+                ...segment,
+                properties: { ...properties, height: 10, base: 2 }
+              });
+            }
+          }
+        }
+        return { type: "FeatureCollection", features };
+      }
+
+      function safeText(value) {
+        return String(value).replace(/[&<>"']/g, (character) => ({
+          "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        })[character]);
+      }
+
+      function showAssetPopup(feature, coordinates) {
+        const item = feature.properties;
+        const content = document.createElement("div");
+        content.dir = "rtl";
+        content.innerHTML = `
+          <div class="popup-title">${safeText(item.name)}</div>
+          <span class="popup-state" style="background:${safeText(item.color)}25;color:${safeText(item.color)}">${safeText(item.statusText)}</span>
+          <div class="popup-row"><span>سمك المعدن المتبقي</span><strong>${safeText(item.thickness)} mm</strong></div>
+          <div class="popup-row"><span>نوع الفحص</span><strong>${safeText(item.inspection)}</strong></div>
+          <div class="popup-row"><span>تاريخ الفحص</span><strong>${safeText(item.date)}</strong></div>
+          <div class="popup-row"><span>التوصية</span><strong>${safeText(item.recommendation)}</strong></div>`;
+        new maplibregl.Popup({ closeButton: true, maxWidth: "290px", offset: 12 })
+          .setLngLat(coordinates).setDOMContent(content).addTo(map);
+      }
+
+      function addMapLayers() {
+        map.addSource("industrial-sites", {
+          type: "geojson",
+          data: {
+            type: "FeatureCollection",
+            features: locations.map((location) => ({
+              type: "Feature", properties: { id: location.id, name: location.short },
+              geometry: { type: "Point", coordinates: location.coordinates }
+            }))
+          }
+        });
+        map.addLayer({
+          id: "industrial-sites-circles", type: "circle", source: "industrial-sites",
+          paint: {
+            "circle-radius": ["case", ["==", ["get", "id"], "sohar-port"], 8, 5],
+            "circle-color": "#42d6ba", "circle-stroke-width": 2, "circle-stroke-color": "#e8fff9"
+          }
+        });
+        map.addSource("industrial-assets", { type: "geojson", data: assetCollection() });
+        map.addLayer({
+          id: "asset-pipes-3d", type: "fill-extrusion", source: "industrial-assets",
+          filter: ["==", ["get", "kind"], "pipe"],
+          paint: {
+            "fill-extrusion-color": ["get", "color"], "fill-extrusion-height": ["get", "height"],
+            "fill-extrusion-base": ["get", "base"], "fill-extrusion-opacity": .96
+          }
+        });
+        map.addLayer({
+          id: "asset-tanks-3d", type: "fill-extrusion", source: "industrial-assets",
+          filter: ["==", ["get", "kind"], "tank"],
+          paint: {
+            "fill-extrusion-color": ["get", "color"], "fill-extrusion-height": ["get", "height"],
+            "fill-extrusion-base": 0, "fill-extrusion-opacity": .94
+          }
+        });
+        for (const layerId of ["asset-pipes-3d", "asset-tanks-3d"]) {
+          map.on("click", layerId, (event) => {
+            const feature = event.features && event.features[0];
+            if (feature) showAssetPopup(feature, event.lngLat);
+          });
+          map.on("mouseenter", layerId, () => { map.getCanvas().style.cursor = "pointer"; });
+          map.on("mouseleave", layerId, () => { map.getCanvas().style.cursor = ""; });
+        }
+      }
+
+      function renderLocations() {
+        const container = document.getElementById("locations");
+        for (const location of locations) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "location-button";
+          button.innerHTML = `<span>${safeText(location.short)}</span><small>${location.coordinates[1].toFixed(4)}, ${location.coordinates[0].toFixed(4)}</small>`;
+          button.setAttribute("aria-current", String(location.id === activeLocation.id));
+          button.addEventListener("click", () => focusLocation(location));
+          container.append(button);
+        }
+      }
+
+      function focusLocation(location) {
+        activeLocation = location;
+        document.getElementById("active-location").textContent = location.name;
+        for (const button of document.querySelectorAll(".location-button")) {
+          button.setAttribute("aria-current", String(button.textContent.includes(location.short)));
+        }
+        map.flyTo({ center: location.coordinates, zoom: location.zoom, pitch: 60, duration: 1100 });
+      }
+
+      function setQuarter(index) {
+        activeQuarter = index;
+        document.getElementById("quarter-caption").textContent = quarters[index];
+        const source = map.getSource("industrial-assets");
+        if (source) source.setData(assetCollection());
+      }
+
+      renderLocations();
+      map.on("load", addMapLayers);
+      document.getElementById("timeline").addEventListener("input", (event) => setQuarter(Number(event.target.value)));
+      document.getElementById("style-toggle").addEventListener("click", (event) => {
+        isSatellite = !isSatellite;
+        event.currentTarget.textContent = isSatellite ? "عرض داكن" : "عرض فضائي";
+        map.setStyle(isSatellite ? satelliteStyle : darkStyle);
+        map.once("style.load", addMapLayers);
+      });
+      document.getElementById("reset-view").addEventListener("click", () => focusLocation(locations[0]));
+    })();
+  </script>
+</body>
+</html>
