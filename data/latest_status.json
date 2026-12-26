@@ -1,5 +1,84 @@
 {
-  "generated_at": null,
+  "generated_at": "2026-12-26T13:54:16+04:00",
   "risk_method": "Weather-derived screening estimate; not an ISO 9223 field classification.",
-  "locations": []
+  "locations": [
+    {
+      "timestamp": "2026-12-26T13:54:16+04:00",
+      "location_id": "sohar-port",
+      "location_name": "ميناء صحار الصناعي والمنطقة الحرة",
+      "latitude": 24.4961,
+      "longitude": 56.6186,
+      "humidity_percent": 38.0,
+      "temperature_c": 21.9,
+      "dew_point_c": 6.9,
+      "wind_speed_kmh": 24.4,
+      "risk_score": 14.2,
+      "estimated_iso_9223_category": "C1"
+    },
+    {
+      "timestamp": "2026-12-26T13:54:16+04:00",
+      "location_id": "sohar-madayn",
+      "location_name": "منطقة صحار الصناعية - مدائن",
+      "latitude": 24.3642,
+      "longitude": 56.6311,
+      "humidity_percent": 35.0,
+      "temperature_c": 21.6,
+      "dew_point_c": 5.4,
+      "wind_speed_kmh": 22.6,
+      "risk_score": 13.5,
+      "estimated_iso_9223_category": "C1"
+    },
+    {
+      "timestamp": "2026-12-26T13:54:16+04:00",
+      "location_id": "duqm",
+      "location_name": "المنطقة الاقتصادية الخاصة بالدقم",
+      "latitude": 19.6643,
+      "longitude": 57.7047,
+      "humidity_percent": 37.0,
+      "temperature_c": 24.9,
+      "dew_point_c": 9.2,
+      "wind_speed_kmh": 22.4,
+      "risk_score": 13.4,
+      "estimated_iso_9223_category": "C1"
+    },
+    {
+      "timestamp": "2026-12-26T13:54:16+04:00",
+      "location_id": "sur",
+      "location_name": "المنطقة الصناعية بصور",
+      "latitude": 22.5667,
+      "longitude": 59.5289,
+      "humidity_percent": 46.0,
+      "temperature_c": 21.5,
+      "dew_point_c": 9.3,
+      "wind_speed_kmh": 28.3,
+      "risk_score": 21.1,
+      "estimated_iso_9223_category": "C2"
+    },
+    {
+      "timestamp": "2026-12-26T13:54:16+04:00",
+      "location_id": "rusayl",
+      "location_name": "منطقة الرسيل الصناعية - مدائن",
+      "latitude": 23.5686,
+      "longitude": 58.1917,
+      "humidity_percent": 34.0,
+      "temperature_c": 21.2,
+      "dew_point_c": 4.9,
+      "wind_speed_kmh": 20.3,
+      "risk_score": 12.6,
+      "estimated_iso_9223_category": "C1"
+    },
+    {
+      "timestamp": "2026-12-26T13:54:16+04:00",
+      "location_id": "seeb",
+      "location_name": "السيب / مسقط الساحلية",
+      "latitude": 23.6703,
+      "longitude": 58.1891,
+      "humidity_percent": 36.0,
+      "temperature_c": 21.3,
+      "dew_point_c": 5.7,
+      "wind_speed_kmh": 19.8,
+      "risk_score": 12.4,
+      "estimated_iso_9223_category": "C1"
+    }
+  ]
 }
