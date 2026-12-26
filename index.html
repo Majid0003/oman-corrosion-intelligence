@@ -53,7 +53,8 @@
     .legend-row { display: flex; align-items: center; gap: 9px; color: #cad6dc; font-size: 11px; }
     .legend-swatch { width: 10px; height: 10px; border-radius: 50%; }
     .legend-note { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.8; }
-    .map-area { min-width: 0; min-height: 600px; position: relative; }
+    .map-area { min-width: 0; min-height: 600px; position: relative; flex: 1; }
+    .map-column { min-width: 0; min-height: 600px; display: flex; flex-direction: column; }
     #map { position: absolute; inset: 0; }
     .map-fallback { position: absolute; z-index: 1; inset: 30% 14% auto; padding: 16px; border: 1px solid #4b7182; border-radius: 11px; background: #0b1a24ed; color: #d4e2e8; text-align: center; font-size: 12px; line-height: 1.8; }
     .map-heading { position: absolute; z-index: 1; top: 18px; right: 18px; max-width: min(440px, calc(100% - 36px)); padding: 12px 15px; border: 1px solid var(--border); border-radius: 11px; background: #0b1a24ed; backdrop-filter: blur(10px); pointer-events: none; }
@@ -69,6 +70,13 @@
     .timeline-label span { color: var(--muted); font-size: 10px; }
     .timeline input { min-width: 0; flex: 1; accent-color: #25c5a1; cursor: pointer; }
     .quarter { min-width: 27px; color: #c1d0d7; font-size: 11px; text-align: center; }
+    .asset-shortcuts { padding: 11px 14px; border-top: 1px solid var(--border); background: #091923; }
+    .asset-shortcuts h2 { margin: 0 0 8px; color: var(--muted); font-size: 10px; }
+    .asset-shortcut-list { display: flex; gap: 7px; overflow-x: auto; padding: 2px 2px 5px; }
+    .asset-shortcut { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 7px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: #102430; cursor: pointer; color: #dce8ed; font-size: 10px; white-space: nowrap; }
+    .asset-shortcut:hover { border-color: #42d6ba; background: #17303c; }
+    .asset-shortcut:focus-visible { outline: 2px solid #42d6ba; outline-offset: 2px; }
+    .asset-shortcut-swatch { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--asset-color); }
     .disclaimer { position: absolute; z-index: 1; bottom: 85px; left: 18px; max-width: 250px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #0b1a24e8; color: #bbccd4; font-size: 9px; line-height: 1.7; }
     .maplibregl-ctrl-group { overflow: hidden; border: 1px solid var(--border) !important; background: #102430 !important; }
     .maplibregl-ctrl-group button { filter: invert(.85); }
@@ -107,6 +115,7 @@
       main { grid-template-columns: 1fr; grid-template-rows: minmax(530px, 70vh) auto; }
       .sidebar { order: 2; padding: 15px; border-top: 1px solid var(--border); border-left: 0; overflow: visible; }
       .map-area { order: 1; min-height: 530px; }
+      .asset-shortcuts { order: 2; }
       .locations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .map-heading { top: 12px; right: 12px; max-width: 45%; }
       .map-controls { top: 12px; left: 12px; gap: 5px; max-width: 49%; }
@@ -181,27 +190,33 @@
         </section>
         <p class="legend-note">معادلات فرز أولية لدعم القرار وليست بديلاً عن تقييم مهندس التآكل أو متطلبات API أو فحص ميداني موثق.</p>
       </aside>
-      <section class="map-area" aria-label="الخريطة ثلاثية الأبعاد">
-        <div id="map" role="application" aria-label="خريطة تفاعلية للأصول الصناعية"></div>
-        <div class="map-fallback" id="map-fallback" hidden>تعذّر تحميل مكتبة الخريطة. يلزم اتصال بالإنترنت لعرض الخريطة التفاعلية؛ تبقى أدوات الفحص والتقرير متاحة.</div>
-        <div class="map-heading"><strong id="active-location">ميناء صحار الصناعي والمنطقة الحرة</strong><span>خزانات وأحواض وخطوط ثلاثية الأبعاد • إمالة 60°</span></div>
-        <div class="map-controls">
-          <button class="control-button" id="style-toggle" type="button" aria-label="التبديل بين الخريطة الداكنة والفضائية">عرض فضائي</button>
-          <button class="control-button" id="reset-view" type="button">إعادة التوسيط</button>
-          <button class="control-button" id="import-button" type="button">استيراد CSV</button>
-          <button class="control-button" id="sample-button" type="button">تحميل عينة فحص</button>
-          <button class="control-button" id="report-button" type="button">تقرير / PDF</button>
-          <input class="file-input" id="csv-file" type="file" accept=".csv,text/csv" aria-label="اختر ملف فحوصات CSV">
-        </div>
-        <p class="notice" id="import-notice" aria-live="polite"></p>
-        <div class="disclaimer">مجسمات وقراءات العرض تجريبية. معامل الرذاذ تقدير بيئي من الطقس، وليس قياس كلوريد أو تصنيف ISO 9223 ميدانياً.</div>
-        <div class="timeline" dir="rtl">
-          <div class="timeline-label"><strong>الفحص الموسمي</strong><span id="quarter-caption">الربع الأول</span></div>
-          <input id="timeline" type="range" min="0" max="3" step="1" value="0" aria-label="اختر الربع السنوي">
-          <div class="quarter" aria-hidden="true">Q1</div><div class="quarter" aria-hidden="true">Q2</div>
-          <div class="quarter" aria-hidden="true">Q3</div><div class="quarter" aria-hidden="true">Q4</div>
-        </div>
-      </section>
+      <div class="map-column">
+        <section class="map-area" aria-label="الخريطة ثلاثية الأبعاد">
+          <div id="map" role="application" aria-label="خريطة تفاعلية للأصول الصناعية"></div>
+          <div class="map-fallback" id="map-fallback" hidden>تعذّر تحميل مكتبة الخريطة. يلزم اتصال بالإنترنت لعرض الخريطة التفاعلية؛ تبقى أدوات الفحص والتقرير متاحة.</div>
+          <div class="map-heading"><strong id="active-location">ميناء صحار الصناعي والمنطقة الحرة</strong><span>خزانات وأحواض وخطوط ثلاثية الأبعاد • إمالة 60°</span></div>
+          <div class="map-controls">
+            <button class="control-button" id="style-toggle" type="button" aria-label="التبديل بين الخريطة الداكنة والفضائية">عرض فضائي</button>
+            <button class="control-button" id="reset-view" type="button">إعادة التوسيط</button>
+            <button class="control-button" id="import-button" type="button">استيراد CSV</button>
+            <button class="control-button" id="sample-button" type="button">تحميل عينة فحص</button>
+            <button class="control-button" id="report-button" type="button">تقرير / PDF</button>
+            <input class="file-input" id="csv-file" type="file" accept=".csv,text/csv" aria-label="اختر ملف فحوصات CSV">
+          </div>
+          <p class="notice" id="import-notice" aria-live="polite"></p>
+          <div class="disclaimer">مجسمات وقراءات العرض تجريبية. معامل الرذاذ تقدير بيئي من الطقس، وليس قياس كلوريد أو تصنيف ISO 9223 ميدانياً.</div>
+          <div class="timeline" dir="rtl">
+            <div class="timeline-label"><strong>الفحص الموسمي</strong><span id="quarter-caption">الربع الأول</span></div>
+            <input id="timeline" type="range" min="0" max="3" step="1" value="0" aria-label="اختر الربع السنوي">
+            <div class="quarter" aria-hidden="true">Q1</div><div class="quarter" aria-hidden="true">Q2</div>
+            <div class="quarter" aria-hidden="true">Q3</div><div class="quarter" aria-hidden="true">Q4</div>
+          </div>
+        </section>
+        <section class="asset-shortcuts" aria-labelledby="asset-shortcuts-title">
+          <h2 id="asset-shortcuts-title">فتح بطاقة الأصل مباشرة</h2>
+          <div class="asset-shortcut-list" id="asset-shortcuts"></div>
+        </section>
+      </div>
     </main>
   </div>
   <section class="inspector" id="inspector" dir="rtl" role="dialog" aria-modal="false" aria-labelledby="inspector-title">
@@ -253,9 +268,23 @@
         sources: { satellite: { type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, attribution: "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics" } },
         layers: [{ id: "satellite-base", type: "raster", source: "satellite", paint: { "raster-brightness-max": .9 } }]
       };
-      const map = typeof maplibregl === "undefined" ? null : new maplibregl.Map({ container: "map", style: darkStyle, center: locations[0].coordinates, zoom: 15, pitch: 60, bearing: -18, antialias: true, maxPitch: 70 });
+      const map = typeof maplibregl === "undefined" ? null : new maplibregl.Map({ container: "map", style: darkStyle, center: locations[0].coordinates, zoom: 16.5, pitch: 60, bearing: -18, antialias: true, maxPitch: 70 });
       if (map) map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-left");
       else document.getElementById("map-fallback").hidden = false;
+      if (map) {
+        map.on("style.load", addMapLayers);
+        map.on("click", (event) => {
+          const layerIds = ["asset-pipes-3d", "asset-tanks-3d"].filter((id) => map.getLayer(id));
+          if (!layerIds.length) return;
+          const feature = map.queryRenderedFeatures(event.point, { layers: layerIds })[0];
+          const asset = feature && assets.find((item) => item.id === feature.properties.assetId);
+          if (asset) openInspector(asset);
+        });
+        map.on("mousemove", (event) => {
+          const layerIds = ["asset-pipes-3d", "asset-tanks-3d"].filter((id) => map.getLayer(id));
+          map.getCanvas().style.cursor = layerIds.length && map.queryRenderedFeatures(event.point, { layers: layerIds }).length ? "pointer" : "";
+        });
+      }
       let activeQuarter = 0;
       let activeLocation = locations[0];
       let selectedAsset = null;
@@ -364,22 +393,40 @@
       }
       function addMapLayers() {
         if (!map) return;
-        if (map.getSource("industrial-sites")) return;
-        map.addSource("industrial-sites", { type: "geojson", data: { type: "FeatureCollection", features: locations.map((location) => ({ type: "Feature", properties: { id: location.id, name: location.short }, geometry: { type: "Point", coordinates: location.coordinates } })) } });
-        map.addLayer({ id: "industrial-sites-circles", type: "circle", source: "industrial-sites", paint: { "circle-radius": ["case", ["==", ["get", "id"], "sohar-port"], 8, 5], "circle-color": "#42d6ba", "circle-stroke-width": 2, "circle-stroke-color": "#e8fff9" } });
-        map.addSource("containment-bunds", { type: "geojson", data: bundCollection() });
-        map.addLayer({ id: "bund-walls-3d", type: "fill-extrusion", source: "containment-bunds", paint: { "fill-extrusion-color": "#b79a6b", "fill-extrusion-height": 2.2, "fill-extrusion-base": 0, "fill-extrusion-opacity": .75 } });
-        map.addSource("industrial-assets", { type: "geojson", data: assetCollection() });
-        map.addLayer({ id: "asset-pipes-3d", type: "fill-extrusion", source: "industrial-assets", filter: ["==", ["get", "kind"], "pipe"], paint: { "fill-extrusion-color": ["get", "color"], "fill-extrusion-height": ["get", "height"], "fill-extrusion-base": ["get", "base"], "fill-extrusion-opacity": .96 } });
-        map.addLayer({ id: "asset-tanks-3d", type: "fill-extrusion", source: "industrial-assets", filter: ["==", ["get", "kind"], "tank"], paint: { "fill-extrusion-color": ["get", "color"], "fill-extrusion-height": ["get", "height"], "fill-extrusion-base": 0, "fill-extrusion-opacity": .94 } });
-        for (const layerId of ["asset-pipes-3d", "asset-tanks-3d"]) {
-          map.on("click", layerId, (event) => {
-            const feature = event.features && event.features[0];
-            const asset = feature && assets.find((item) => item.id === feature.properties.assetId);
-            if (asset) openInspector(asset);
-          });
-          map.on("mouseenter", layerId, () => { map.getCanvas().style.cursor = "pointer"; });
-          map.on("mouseleave", layerId, () => { map.getCanvas().style.cursor = ""; });
+        if (!map.getSource("industrial-sites")) {
+          map.addSource("industrial-sites", { type: "geojson", data: { type: "FeatureCollection", features: locations.map((location) => ({ type: "Feature", properties: { id: location.id, name: location.short }, geometry: { type: "Point", coordinates: location.coordinates } })) } });
+        }
+        if (!map.getLayer("industrial-sites-circles")) {
+          map.addLayer({ id: "industrial-sites-circles", type: "circle", source: "industrial-sites", paint: { "circle-radius": ["case", ["==", ["get", "id"], "sohar-port"], 8, 5], "circle-color": "#42d6ba", "circle-stroke-width": 2, "circle-stroke-color": "#e8fff9" } });
+        }
+        if (!map.getSource("containment-bunds")) map.addSource("containment-bunds", { type: "geojson", data: bundCollection() });
+        if (!map.getLayer("bund-walls-3d")) {
+          map.addLayer({ id: "bund-walls-3d", type: "fill-extrusion", source: "containment-bunds", paint: { "fill-extrusion-color": "#b79a6b", "fill-extrusion-height": 2.2, "fill-extrusion-base": 0, "fill-extrusion-opacity": .75 } });
+        }
+        if (!map.getSource("industrial-assets")) map.addSource("industrial-assets", { type: "geojson", data: assetCollection() });
+        if (!map.getLayer("asset-pipes-3d")) {
+          map.addLayer({ id: "asset-pipes-3d", type: "fill-extrusion", source: "industrial-assets", filter: ["==", ["get", "kind"], "pipe"], paint: { "fill-extrusion-color": ["get", "color"], "fill-extrusion-height": ["get", "height"], "fill-extrusion-base": ["get", "base"], "fill-extrusion-opacity": .96 } });
+        }
+        if (!map.getLayer("asset-tanks-3d")) {
+          map.addLayer({ id: "asset-tanks-3d", type: "fill-extrusion", source: "industrial-assets", filter: ["==", ["get", "kind"], "tank"], paint: { "fill-extrusion-color": ["get", "color"], "fill-extrusion-height": ["get", "height"], "fill-extrusion-base": 0, "fill-extrusion-opacity": .94 } });
+        }
+      }
+      function renderAssetShortcuts() {
+        const container = document.getElementById("asset-shortcuts");
+        for (const asset of assets) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "asset-shortcut";
+          button.id = `asset-shortcut-${asset.id}`;
+          button.setAttribute("aria-label", `فتح بطاقة ${asset.name}`);
+          const swatch = document.createElement("span");
+          swatch.className = "asset-shortcut-swatch";
+          swatch.setAttribute("aria-hidden", "true");
+          const label = document.createElement("span");
+          label.textContent = asset.name;
+          button.append(swatch, label);
+          button.addEventListener("click", () => openInspector(asset));
+          container.append(button);
         }
       }
       function renderLocations() {
@@ -398,7 +445,7 @@
         activeLocation = location;
         document.getElementById("active-location").textContent = location.name;
         for (const button of document.querySelectorAll(".location-button")) button.setAttribute("aria-current", String(button.textContent.includes(location.short)));
-        if (map) map.flyTo({ center: location.coordinates, zoom: location.zoom, pitch: 60, duration: 1100 });
+        if (map) map.flyTo({ center: location.coordinates, zoom: location.id === "sohar-port" ? 16.5 : location.zoom, pitch: 60, duration: 1100 });
         loadWeather(location);
         updateInterface();
       }
@@ -457,9 +504,17 @@
       }
       function updateInterface() {
         updateMapSource();
-        const critical = assets.filter((asset) => calculate(asset).status === "critical").length;
+        const results = assets.map((asset) => ({ asset, result: calculate(asset) }));
+        const critical = results.filter(({ result }) => result.status === "critical").length;
         document.getElementById("critical-count").textContent = String(critical);
         document.getElementById("asset-count").textContent = String(assets.filter((asset) => asset.kind === "tank").length);
+        for (const { asset, result } of results) {
+          const shortcut = document.getElementById(`asset-shortcut-${asset.id}`);
+          if (shortcut) {
+            shortcut.style.setProperty("--asset-color", colors[result.status]);
+            shortcut.title = statusText[result.status];
+          }
+        }
         if (selectedAsset) renderInspector(selectedAsset);
       }
       async function loadWeather(location) {
@@ -570,14 +625,13 @@ pipe-d,Q4,6.7,UT,2026-11-07,false`;
         notice.classList.toggle("error", isError);
       }
       renderLocations();
-      if (map) map.on("load", addMapLayers);
+      renderAssetShortcuts();
       document.getElementById("timeline").addEventListener("input", (event) => setQuarter(Number(event.target.value)));
       document.getElementById("style-toggle").addEventListener("click", (event) => {
         if (!map) { setNotice("الخريطة غير متاحة دون تحميل مكتبة MapLibre؛ أدوات الفحص الأخرى تعمل.", true); return; }
         isSatellite = !isSatellite;
         event.currentTarget.textContent = isSatellite ? "عرض داكن" : "عرض فضائي";
         map.setStyle(isSatellite ? satelliteStyle : darkStyle);
-        map.once("style.load", addMapLayers);
       });
       document.getElementById("reset-view").addEventListener("click", () => focusLocation(locations[0]));
       document.getElementById("drawer-close").addEventListener("click", closeInspector);
