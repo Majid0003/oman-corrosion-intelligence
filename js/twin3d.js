@@ -9,12 +9,15 @@ const REGION_ZOOM = 13.6;
 const OMAN_BOUNDS = [[51.8, 16.2], [60.2, 26.6]];
 const LABEL_MIN_ZOOM = 14.6;
 const PIPE_LABEL_MIN_ZOOM = 16.2;
+const PHOTO_MIN_ZOOM = 16;
+/** Degrees between the photo and the moisture mark of a tank, so neither hides the other. */
+const PHOTO_TURN = 38;
 const METRES_PER_PIXEL_Z0 = 78271.517;
 const PIPE_EXAGGERATION = 2.6;
 const PULSE_MS = 7000;
 const PULSE_FRAME_MS = 33;
 const RADAR_COLOR = "#7df0dc";
-const CLICKABLE = ["pipes-3d", "shell-courses-3d", "cui-patches-3d"];
+const CLICKABLE = ["pipes-3d", "shell-courses-3d", "cui-patches-3d", "photo-plates-3d"];
 
 const SKY = {
   "sky-color": "#0a1a28", "horizon-color": "#28576a", "fog-color": "#0b1a26",
@@ -199,6 +202,30 @@ function cuiAnchor(asset, index) {
   return { at: [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2], altitude: asset.elevation + 1, drop: 16 };
 }
 
+/** Where the photo of a point hangs: beside the moisture mark on a tank, further along the leg on a pipe. */
+function photoAnchor(asset, index) {
+  if (asset.kind === "tank") {
+    return { at: onCircle(asset.at, asset.diameter / 2 + 1, asset.azimuth + PHOTO_TURN), altitude: (index + 0.5) * asset.courseHeight };
+  }
+  const [start, end] = [asset.path[index], asset.path[index + 1]];
+  return { at: [0, 1].map((axis) => start[axis] + (end[axis] - start[axis]) * 0.72), altitude: asset.elevation + 1, drop: -20 };
+}
+
+/** Plates on the shell that show which course or leg each photo documents. */
+function photoFeatures(photos, assets) {
+  return photos.map(({ assetId, point, color }) => {
+    const asset = assets.find((item) => item.id === assetId);
+    const properties = { assetId, point, color };
+    if (asset.kind === "tank") {
+      const base = point * asset.courseHeight, radius = asset.diameter / 2;
+      return polygon([sector(asset.at, radius + 0.1, radius + 0.5, asset.azimuth + PHOTO_TURN, 9)], { ...properties, base: base + 0.3, height: base + asset.courseHeight - 0.3 });
+    }
+    const [start, end] = [asset.path[point], asset.path[point + 1]], width = pipeWidth(asset);
+    const at = (share) => [0, 1].map((axis) => start[axis] + (end[axis] - start[axis]) * share);
+    return polygon([strip(at(0.67), at(0.77), width * 1.3)], { ...properties, base: asset.elevation - 0.12, height: asset.elevation + width * 1.1 });
+  });
+}
+
 /** Radar above an asset, `time` seconds after a reading arrived: rising rings, a sweep, and a band on the measured spot. */
 function radarFeatures(asset, index, color, time) {
   const { at, altitude } = asset.kind === "tank" ? { at: asset.at, altitude: asset.height + 2.5 } : { ...cuiAnchor(asset, index), altitude: asset.elevation + 3 };
@@ -238,7 +265,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
   attribution.append(new maplibregl.AttributionControl({ compact: false }).onAdd(map));
 
   let assessments = [], colorMode = "status", selected = null, padding = { top: 0, right: 0, bottom: 0, left: 0 };
-  let tags = [], hotspots = [], flight = null, pulseFrame = null;
+  let tags = [], hotspots = [], photos = [], photoTags = [], flight = null, pulseFrame = null;
   const markers = new Map();
 
   const addExtrusion = (id, source, paint = {}) => map.addLayer({
@@ -262,6 +289,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
     map.addSource("courses", { type: "geojson", data: data.courses });
     map.addSource("pipes", { type: "geojson", data: data.pipes });
     map.addSource("patches", { type: "geojson", data: data.patches });
+    map.addSource("photos", { type: "geojson", data: collection(photoFeatures(photos, assets)) });
     map.addSource("radar", { type: "geojson", data: collection([]) });
     map.addSource("selection", { type: "geojson", data: selectionFeatures(selected) });
 
@@ -271,6 +299,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
     addExtrusion("pipes-3d", "pipes");
     addExtrusion("shell-courses-3d", "courses");
     addExtrusion("cui-patches-3d", "patches");
+    addExtrusion("photo-plates-3d", "photos");
     addExtrusion("radar-3d", "radar", { "fill-extrusion-opacity": 0.72 });
     map.addLayer(labelLayer);
   }
@@ -318,14 +347,22 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
     });
     hotspots = assessments.flatMap(({ asset, points }) => points.filter((point) => point.reading.cui).map((point) => (
       { node: element("map-cui", "CUI", asset, point.index), ...cuiAnchor(asset, point.index) })));
-    overlay.replaceChildren(...[...tags, ...hotspots].map(({ node }) => node));
+    photoTags = photos.map(({ assetId, point, color, grade, thumb, title }) => {
+      const asset = assets.find((item) => item.id === assetId);
+      const node = element("map-photo", `Ri ${grade}`, asset, point);
+      node.title = title;
+      node.style.setProperty("--grade", color);
+      node.style.setProperty("--photo", `url("${thumb}")`);
+      return { node, minZoom: PHOTO_MIN_ZOOM, ...photoAnchor(asset, point) };
+    });
+    overlay.replaceChildren(...[...tags, ...hotspots, ...photoTags].map(({ node }) => node));
     map.triggerRepaint();
   }
 
   function placeLabels(matrix) {
     const { clientWidth: width, clientHeight: height } = map.getCanvas();
     const zoom = map.getZoom();
-    for (const { node, at, altitude, minZoom = LABEL_MIN_ZOOM, drop = 0 } of [...tags, ...hotspots]) {
+    for (const { node, at, altitude, minZoom = LABEL_MIN_ZOOM, drop = 0 } of [...tags, ...hotspots, ...photoTags]) {
       const { x, y, z } = maplibregl.MercatorCoordinate.fromLngLat(toLngLat(at), altitude);
       const clip = (row) => matrix[row] * x + matrix[row + 4] * y + matrix[row + 8] * z + matrix[row + 12];
       const w = clip(3);
@@ -397,6 +434,12 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
       assessments = next;
       colorMode = mode;
       refresh();
+      rebuildLabels();
+    },
+    /** Pins the latest photo of each point: `{ assetId, point, grade, color, thumb, title }`. */
+    setPhotos(next) {
+      photos = next;
+      map.getSource("photos")?.setData(collection(photoFeatures(photos, assets)));
       rebuildLabels();
     },
     select(asset) {

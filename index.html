@@ -44,6 +44,9 @@
     <symbol id="i-radar" viewBox="0 0 24 24"><path d="M12 12l6-6M12 3a9 9 0 1 0 9 9M12 7.500a4.500 4.500 0 1 0 4.500 4.500"/><circle cx="12" cy="12" r="1"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM15 9V4H4v11h5"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 20l1.300-4A8 8 0 1 1 8.500 19zM8.500 10.500h7M8.500 13.500h4.500"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h4l1.500-3h5L16 8h4v11H4z"/><circle cx="12" cy="13" r="3.500"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4"/><circle cx="15.500" cy="9" r="1.200"/></symbol>
+    <symbol id="i-order" viewBox="0 0 24 24"><path d="M14.500 6.500a4 4 0 0 0-5.300 5.200L4 17l3 3 5.300-5.200a4 4 0 0 0 5.200-5.300L15 12l-3-3z"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.500M12 17.500v.1"/></symbol>
   </svg>
 
@@ -110,6 +113,7 @@
             <label class="check"><input name="cui" type="checkbox"><span data-i18n="field.cui"></span></label>
           </div>
           <div class="field-preview" id="field-preview"></div>
+          <div class="vision" id="field-vision"></div>
           <button class="button button-primary" type="submit" data-i18n="field.save"></button>
           <p class="notice" id="field-notice" role="status"></p>
         </form>
@@ -177,6 +181,8 @@
         <h3 data-i18n="data.report"></h3>
         <p class="hint" data-i18n="data.reportHint"></p>
         <button class="button button-primary" id="report-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-print"/></svg><span data-i18n="data.print"></span></button>
+        <button class="button button-wide" id="orders-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-order"/></svg><span></span></button>
+        <p class="hint" data-i18n="cmms.batchHint"></p>
         <h3 data-i18n="data.sources"></h3>
         <p class="hint" data-i18n="data.sourcesText"></p>
         <p class="hint" id="archive-size"></p>
@@ -232,6 +238,50 @@
       <button class="button" id="sign-out" type="button" data-i18n="auth.signOut"></button>
     </div>
   </dialog>
+
+  <dialog class="auth order glass" id="order-dialog" aria-labelledby="order-title">
+    <div class="panel-head">
+      <div><h2 id="order-title"></h2><p data-i18n="cmms.intro"></p></div>
+      <button class="icon-button" id="order-close" type="button" data-i18n-label="close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="auth-body">
+      <div id="order-summary"></div>
+      <div class="order-choice">
+        <div class="segmented" id="order-systems" role="group" data-i18n-label="cmms.system">
+          <button type="button" data-system="sap" dir="ltr">SAP PM</button>
+          <button type="button" data-system="maximo" dir="ltr">IBM Maximo</button>
+        </div>
+        <div class="segmented" id="order-formats" role="group" data-i18n-label="cmms.format">
+          <button type="button" data-format="json" dir="ltr">JSON</button>
+          <button type="button" data-format="xml" dir="ltr">XML</button>
+          <button type="button" data-format="csv" dir="ltr">CSV</button>
+        </div>
+      </div>
+      <details>
+        <summary><span data-i18n="cmms.codes"></span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+        <form class="fields" id="order-codes" novalidate>
+          <label class="field"><span data-i18n="cmms.code.plant"></span><input name="plant" maxlength="4" autocomplete="off" spellcheck="false" dir="ltr"></label>
+          <label class="field"><span data-i18n="cmms.code.workCenter"></span><input name="workCenter" maxlength="8" autocomplete="off" spellcheck="false" dir="ltr"></label>
+          <label class="field"><span data-i18n="cmms.code.site"></span><input name="site" maxlength="8" autocomplete="off" spellcheck="false" dir="ltr"></label>
+          <label class="field"><span data-i18n="cmms.code.org"></span><input name="org" maxlength="8" autocomplete="off" spellcheck="false" dir="ltr"></label>
+          <label class="field"><span data-i18n="cmms.code.priorityOrder"></span><select name="priorityOrder">
+            <option value="oneHighest" data-i18n="cmms.order.oneHighest"></option>
+            <option value="oneLowest" data-i18n="cmms.order.oneLowest"></option>
+          </select></label>
+        </form>
+      </details>
+      <p class="hint" data-i18n="cmms.codesHint"></p>
+      <pre class="order-preview" id="order-preview" dir="ltr" tabindex="0" data-i18n-label="cmms.preview"></pre>
+      <div class="button-row">
+        <button class="button button-primary" id="order-download" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span></span></button>
+        <button class="button" id="order-copy" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="cmms.copy"></span></button>
+      </div>
+      <p class="notice" id="order-notice" role="status"></p>
+    </div>
+  </dialog>
+
+  <input id="photo-camera" type="file" accept="image/*" capture="environment" hidden>
+  <input id="photo-file" type="file" accept="image/*" hidden>
 
   <article class="report" id="report"></article>
 </body>
