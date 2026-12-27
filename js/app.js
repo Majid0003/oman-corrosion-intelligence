@@ -3,15 +3,19 @@ import {
   COLORS, CsvError, MAX_CSV_CHARS, OMR_TO_USD, RISK_ASSUMPTIONS, assessAsset, bySeverity, countByStatus, financialRisk,
   readInspections, remainingLife, saltAcceleration, summarizeArchive, thermalField,
 } from "./engineering.js";
+import {
+  METHODS, assessWith, createQueue, createRecord, findProblem, oldestFirst, parseThickness, quarterOf, syncQueue, toCsv, toUpdates, today,
+} from "./field.js";
 import { AREAS, HOME_REGION, INSPECTION_DATES, REGIONS, SAMPLE_CSV, applyInspections, createAssets } from "./plant.js";
 import {
   englishBriefing, englishNotes, formatDate, formatDateTime, formatMonth, formatNumber, getLanguage, localized, seaName, setLanguage, t,
 } from "./i18n.js";
+import { startServiceWorker, watchConnection, watchInstall } from "./offline.js";
 import { HEAT_GRADIENT, createTwin, wallLossColor } from "./twin3d.js";
 
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
 const STATUSES = ["critical", "watch", "healthy"];
-const TABS = { assets: "assets.title", climate: "climate.title", finance: "finance.title", data: "data.title" };
+const TABS = { assets: "assets.title", field: "field.title", climate: "climate.title", finance: "finance.title", data: "data.title" };
 const ARCHIVE_METRICS = { chloride: "mg/m²·day", humidity: "%", wetness: "h/day" };
 const METALS = [
   ["carbon_steel", "estimated_iso_9223_category"],
@@ -26,15 +30,23 @@ const DEFAULT_AMBIENT_C = 30;
 const compactLayout = matchMedia("(max-width: 820px)");
 const singlePanelLayout = matchMedia("(max-width: 1120px)");
 const $ = (id) => document.getElementById(id);
+const syncEndpoint = document.querySelector('meta[name="rasd-sync-endpoint"]').content;
+const queue = createQueue(() => localStorage);
 
 const state = {
   assets: createAssets(), quarter: 3, selected: null, tab: compactLayout.matches ? null : "assets", region: HOME_REGION,
-  query: "", filter: null, basemap: "dark", colorMode: "status", metric: "chloride", imported: false, notice: null,
+  query: "", filter: null, basemap: "dark", colorMode: "status", metric: "chloride", imports: [], notice: null,
   status: null, insights: null, dataFailed: false, archive: null, archiveFailed: false,
+  // A null date means "today", so a form left open overnight does not record yesterday.
+  records: queue.all(), field: { assetId: "tank-101", point: 0, date: null, notice: null },
+  online: null, offlineReady: "preparing",
 };
 let assessments = [];
 let twin = null;
 let playTimer = null;
+let syncing = false, syncAgain = false;
+let applyUpdate = null;
+let install = null;
 
 // ---------------------------------------------------------------- Markup helpers
 
@@ -232,6 +244,7 @@ function renderInspector() {
         ${metric("inspector.salt", climate ? html`<bdi dir="ltr">×${formatNumber(saltAcceleration(climate), 1)}</bdi>` : "—", t("inspector.saltNote"))}
       </div>
       <p class="action" style="--status:${COLORS[point.status]}"><b>${t("inspector.action")}</b>${recommendation(asset, point)}</p>
+      <button class="button" type="button" data-inspect data-key="inspect">${icon("field")}${t("field.new")}</button>
 
       <h3>${t(asset.kind === "tank" ? "inspector.courses" : "inspector.cmls")}</h3>
       <div class="shell is-${asset.kind}">
@@ -321,6 +334,204 @@ function drawThermal(canvas, asset, point, ambient) {
   context.fillRect(x + 12, y - 26, context.measureText(label).width + 10, 18);
   context.fillStyle = "#fff";
   context.fillText(label, x + 17, y - 13);
+}
+
+// ---------------------------------------------------------------- Connection strip
+
+const unsynced = () => state.records.filter((record) => !record.syncedAt).length;
+
+function renderConnection() {
+  const { online, offlineReady, status } = state;
+  $("netbar").classList.toggle("is-online", online === true);
+  $("netbar").classList.toggle("is-offline", online === false);
+  $("net-status").textContent = t(online === null ? "net.checking" : online ? "net.online" : "net.offline");
+  const count = unsynced();
+  $("net-detail").textContent = [
+    count && t(syncEndpoint ? "net.waiting" : "net.localOnly", { count }),
+    online === false ? status && t("net.dataFrom", { time: formatDateTime(status.generated_at) }) : t(`net.${offlineReady}`),
+  ].filter(Boolean).join(" • ");
+  $("update-button").hidden = !applyUpdate;
+  $("install-button").hidden = !install;
+}
+
+// ---------------------------------------------------------------- Field inspection
+
+const fieldInput = (name) => $("field-form").elements[name];
+const fieldAsset = () => state.assets.find((asset) => asset.id === state.field.assetId);
+const readField = () => ({
+  assetId: state.field.assetId, point: state.field.point, thickness: parseThickness(fieldInput("thickness").value),
+  method: fieldInput("method").value, date: state.field.date ?? today(), cui: fieldInput("cui").checked,
+});
+/** The reading that a new one dated `date` would replace. */
+const recordedReading = ({ point, date }) => fieldAsset().points[point].readings[date ? quarterOf(date) : 3];
+
+function renderFieldForm() {
+  const asset = fieldInput("asset"), method = fieldInput("method");
+  const chosen = method.value || METHODS[0];
+  show(asset, html`${AREAS.map((area) => html`<optgroup label="${localized(area.name)}">
+    ${state.assets.filter((item) => item.area === area.id).map((item) => html`<option value="${item.id}">${item.tag} • ${localized(item.name)}</option>`)}</optgroup>`)}`);
+  show(method, html`${METHODS.map((name) => html`<option value="${name}">${t(`field.method.${name}`)}</option>`)}`);
+  method.value = chosen;
+}
+
+/** Points the form at a spot. The CUI box starts from the last finding, so moisture is only cleared on purpose. */
+function aimField(assetId, point) {
+  state.field.assetId = assetId;
+  state.field.point = point;
+  fieldInput("cui").checked = recordedReading(readField()).cui;
+  if (state.tab === "field") renderField();
+}
+
+/** After the date or the readings change: a finding on record ticks the CUI box again, and nothing unticks it. */
+function keepMoisture() {
+  if (recordedReading(readField()).cui) fieldInput("cui").checked = true;
+}
+
+function renderFieldPreview() {
+  const input = readField();
+  const asset = fieldAsset();
+  const problem = findProblem(input, asset);
+  const row = (key, value) => html`<div><dt>${key}</dt><dd>${value}</dd></div>`;
+  const recorded = recordedReading(input);
+  const empty = fieldInput("thickness").value.trim() === "";
+  if (problem && !(empty && problem.key === "field.badThickness")) {
+    show($("field-preview"), html`<p class="caution">${t(problem.key, problem.params)}</p>`);
+    return;
+  }
+  if (empty) {
+    show($("field-preview"), html`<dl class="facts">
+      ${row(t("field.current"), measure(recorded.thickness, "mm", 1))}
+      ${row("T-min", measure(assessmentOf(asset.id).points[input.point].minimum, "mm", 1))}</dl>`);
+    return;
+  }
+  const result = assessWith(asset, input);
+  show($("field-preview"), html`<dl class="facts">
+      ${row(t("field.after"), statusChip(result.status))}
+      ${row(t("inspector.rul"), life(result.rul))}
+      ${row(t("inspector.rate"), measure(result.rate, "mm/yr", 3))}
+      ${row("T-min", measure(result.minimum, "mm", 1))}</dl>
+    ${input.date < recorded.date ? html`<p class="caution">${t("field.older", { date: formatDate(recorded.date) })}</p>`
+      : input.thickness > recorded.thickness && html`<p class="caution">${t("field.thicker", { value: formatNumber(recorded.thickness, 1) })}</p>`}`);
+}
+
+function renderFieldQueue() {
+  const records = [...state.records].sort((a, b) => b.createdAt - a.createdAt);
+  show($("field-queue"), html`
+    <h3>${t("field.queue")}${records.length > 0 && ` (${records.length})`}</h3>
+    ${records.length ? html`<ul class="queue">${records.map((record) => {
+      const asset = state.assets.find((item) => item.id === record.assetId);
+      const { thickness, method, date, cui } = record.reading;
+      const label = { tag: asset?.tag ?? record.assetId, point: asset ? pointName(asset, record.point) : record.point + 1 };
+      return html`<li><div><span><b dir="ltr">${label.tag}</b> • ${label.point} • ${measure(thickness, "mm", 1)}</span>
+          <small>${formatDate(date)} • <bdi>${method}</bdi>${cui && " • CUI"}</small></div>
+        <span class="queue-state ${record.syncedAt ? "is-synced" : ""}">${t(record.syncedAt ? "field.synced" : syncEndpoint ? "field.waiting" : "field.local")}</span>
+        <button class="icon-button" type="button" data-delete="${record.id}" aria-label="${t("field.delete", label)}">${icon("trash")}</button></li>`;
+    })}</ul>
+    <div class="button-row">
+      <button class="button" type="button" data-queue="export" data-key="export">${icon("download")}${t("field.export")}</button>
+      ${syncEndpoint && html`<button class="button" type="button" data-queue="sync" data-key="sync">${icon("sync")}${t("field.sync")}</button>`}
+    </div>` : html`<p class="hint">${t("field.empty")}</p>`}
+    <p class="hint">${t(syncEndpoint ? "field.autoSync" : "field.noServer")}</p>`);
+}
+
+function renderField() {
+  const { assetId, point, date, notice } = state.field;
+  const asset = fieldAsset();
+  const now = today();
+  fieldInput("asset").value = assetId;
+  $("field-point-label").textContent = t(asset.kind === "tank" ? "field.course" : "field.cml");
+  show($("field-points"), html`${assessmentOf(assetId).points.map((item) => html`<label style="--status:${COLORS[item.status]}">
+    <input type="radio" name="point" value="${item.index}" data-key="field-point-${item.index}" aria-label="${pointName(asset, item.index)}" ${item.index === point && html`checked`}>${item.index + 1}</label>`)}`);
+  fieldInput("date").max = now;
+  fieldInput("date").value = date ?? now;
+  fieldInput("cui").disabled = !asset.insulated;
+  $("field-notice").textContent = notice ? t(notice.key, { ...notice.params, point: notice.at && pointName(...notice.at) }) : "";
+  $("field-notice").classList.toggle("is-error", Boolean(notice?.error));
+  renderFieldPreview();
+  renderFieldQueue();
+}
+
+/** Demo data, then CSV imports and field readings from the oldest inspection to the newest. */
+function rebuildAssets() {
+  state.assets = createAssets();
+  applyInspections(state.assets, oldestFirst([...state.imports, ...toUpdates(state.records, state.assets)]));
+  keepMoisture();
+}
+
+function refreshRecords() {
+  state.records = queue.all();
+  rebuildAssets();
+  assess();
+  renderConnection();
+}
+
+function saveReading() {
+  const input = readField();
+  const asset = fieldAsset();
+  const problem = findProblem(input, asset);
+  if (problem) {
+    state.field.notice = { ...problem, error: true };
+    renderField();
+    fieldInput(problem.key === "field.badDate" ? "date" : "thickness").focus();
+    return;
+  }
+  const record = createRecord(input);
+  try {
+    queue.add(record);
+  } catch (error) {
+    console.error(error);
+    state.field.notice = { key: "field.notSaved", error: true };
+    renderField();
+    return;
+  }
+  // Asks the browser not to clear this site's storage when the device runs low on space.
+  navigator.storage?.persist?.().catch(() => { /* best effort */ });
+  fieldInput("thickness").value = "";
+  stopPlaying();
+  state.quarter = quarterOf(input.date);
+  state.records = queue.all();
+  rebuildAssets();
+  const governs = recordedReading(input).date === input.date;
+  state.field.notice = { key: governs ? "field.saved" : "field.savedOlder", params: { tag: asset.tag, value: input.thickness }, at: [asset, input.point] };
+  assess();
+  if (!singlePanelLayout.matches) selectAsset(input.assetId, input.point);
+  $("field-notice").scrollIntoView({ block: "nearest" });
+  renderConnection();
+  runSync();
+}
+
+function deleteReading(id) {
+  const record = state.records.find((item) => item.id === id);
+  const asset = state.assets.find((item) => item.id === record.assetId);
+  if (!window.confirm(t("field.confirmDelete", { tag: asset?.tag ?? record.assetId, point: asset ? pointName(asset, record.point) : record.point + 1 }))) return;
+  queue.remove(id);
+  state.field.notice = null;
+  refreshRecords();
+  $("panel").focus({ preventScroll: true });
+}
+
+function exportReadings() {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([toCsv(state.records, state.assets)], { type: "text/csv" }));
+  link.download = `rasd-field-readings-${today()}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+async function runSync() {
+  if (!syncEndpoint || !state.online || !unsynced()) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  syncAgain = false;
+  try {
+    await syncQueue({ queue, assets: state.assets, endpoint: syncEndpoint });
+  } finally {
+    syncing = false;
+    state.records = queue.all();
+    renderConnection();
+    if (shownTab() === "field") renderFieldQueue();
+  }
+  if (syncAgain) runSync();
 }
 
 // ---------------------------------------------------------------- Climate
@@ -494,17 +705,20 @@ function renderData() {
   const file = state.notice?.params?.file ?? t("data.sampleName");
   notice.textContent = state.notice ? t(state.notice.key, { ...state.notice.params, file }) : "";
   notice.classList.toggle("is-error", Boolean(state.notice?.error));
-  $("reset-button").hidden = !state.imported;
+  $("reset-button").hidden = !state.imports.length;
   $("archive-size").textContent = state.archive ? t("data.archive", { rows: formatNumber(state.archive.rows) }) : "";
 }
 
 function importInspections(text, file) {
   try {
     const updates = readInspections(text, state.assets, INSPECTION_DATES);
-    applyInspections(state.assets, updates);
-    state.imported = true;
+    const at = Date.now();
+    state.imports.push(...updates.map((update) => ({ ...update, at })));
+    rebuildAssets();
     state.quarter = Math.max(...updates.map((update) => update.quarter));
-    state.notice = { key: "data.imported", params: { count: updates.length, file } };
+    const older = updates.filter(({ assetId, point, quarter, reading }) => (
+      state.assets.find((asset) => asset.id === assetId).points[point].readings[quarter].date > reading.date)).length;
+    state.notice = { key: older ? "data.importedOlder" : "data.imported", params: { count: updates.length, older, file } };
     stopPlaying();
     assess();
   } catch (error) {
@@ -598,7 +812,7 @@ function renderPanel() {
   for (const section of document.querySelectorAll("[data-panel].panel-body")) section.hidden = section.dataset.panel !== tab;
   if (!tab) return;
   $("panel-title").textContent = t(TABS[tab]);
-  ({ assets: renderAssetTree, climate: renderClimate, finance: renderFinance, data: renderData })[tab]();
+  ({ assets: renderAssetTree, field: renderField, climate: renderClimate, finance: renderFinance, data: renderData })[tab]();
 }
 
 function openTab(tab) {
@@ -619,6 +833,7 @@ function selectAsset(id, point = assessmentOf(id).governing.index) {
   const changed = state.selected?.id !== id;
   state.selected = { id, point };
   state.region = HOME_REGION;
+  if (!fieldInput("thickness").value) aimField(id, point);
   if (compactLayout.matches) state.tab = null;
   renderSelection();
   renderRegionMenu();
@@ -696,8 +911,10 @@ function applyLanguage() {
   renderRegionMenu();
   renderLegend();
   renderFinanceForm();
+  renderFieldForm();
   renderData();
   assess();
+  renderConnection();
 }
 
 function storedLanguage() {
@@ -728,6 +945,7 @@ async function loadClimate() {
   if (status.status === "fulfilled") state.status = status.value;
   if (insights.status === "fulfilled") state.insights = insights.value;
   state.dataFailed = !state.status;
+  renderConnection();
   renderKpis();
   renderRegionMenu();
   renderFinanceForm();
@@ -738,6 +956,7 @@ async function loadClimate() {
 async function loadArchive() {
   try {
     state.archive = summarizeArchive(await (await fetchOk("./data/oman_corrosion_archive.csv", { cache: "no-cache" })).text());
+    state.archiveFailed = false;
   } catch (error) {
     console.error(error);
     state.archiveFailed = true;
@@ -795,7 +1014,42 @@ function bindEvents() {
   onData("asset-tree", "asset", (id) => { selectAsset(id); $("inspector").focus({ preventScroll: true }); });
 
   onData("inspector", "close", closeInspector);
-  onData("inspector", "point", (index) => { state.selected.point = Number(index); renderInspector(); });
+  onData("inspector", "point", (index) => {
+    state.selected.point = Number(index);
+    if (!fieldInput("thickness").value) aimField(state.selected.id, state.selected.point);
+    renderInspector();
+  });
+  onData("inspector", "inspect", () => {
+    const { id, point } = state.selected;
+    fieldInput("thickness").value = "";
+    openTab("field");
+    aimField(id, point);
+    fieldInput("thickness").focus();
+  });
+
+  on("field-form", "submit", (event) => { event.preventDefault(); saveReading(); });
+  on("field-form", "input", (event) => {
+    const { name, value } = event.target;
+    state.field.notice = null;
+    if (name === "asset") {
+      aimField(value, 0);
+      if (singlePanelLayout.matches) twin?.focusAsset(fieldAsset());
+      else selectAsset(value, 0);
+    } else if (name === "point") aimField(state.field.assetId, Number(value));
+    else {
+      if (name === "date") {
+        state.field.date = value === today() ? null : value;
+        keepMoisture();
+      }
+      $("field-notice").textContent = "";
+      renderFieldPreview();
+    }
+  });
+  onData("field-queue", "delete", deleteReading);
+  onData("field-queue", "queue", (action) => (action === "sync" ? runSync() : exportReadings()));
+  window.addEventListener("storage", (event) => { if (event.key === queue.key) refreshRecords(); });
+  on("update-button", "click", () => applyUpdate());
+  on("install-button", "click", () => install());
 
   onData("climate", "open-region", (id) => {
     if (state.region === id) { state.region = null; renderClimate(); renderRegionMenu(); } else goToRegion(id);
@@ -816,8 +1070,8 @@ function bindEvents() {
   on("sample-button", "click", () => importInspections(SAMPLE_CSV));
   $("sample-download").href = URL.createObjectURL(new Blob([SAMPLE_CSV], { type: "text/csv" }));
   on("reset-button", "click", () => {
-    state.assets = createAssets();
-    state.imported = false;
+    state.imports = [];
+    rebuildAssets();
     state.notice = { key: "data.restored" };
     assess();
     renderSelection();
@@ -859,6 +1113,7 @@ function showTooltip(hit) {
 }
 
 setLanguage(storedLanguage() ?? "ar");
+rebuildAssets();
 twin = createTwin({
   container: $("map"), overlay: $("map-overlay"), attribution: $("map-attribution"), assets: state.assets,
   onSelect: selectAsset, onRegion: goToRegion, onHover: showTooltip,
@@ -868,5 +1123,19 @@ bindEvents();
 applyLanguage();
 updateLayout(false);
 twin?.home({ duration: 0 });
+if (new URLSearchParams(location.search).get("action") === "inspect") openTab("field");
 loadClimate().then(loadArchive);
-setInterval(loadClimate, REFRESH_MS);
+setInterval(() => { loadClimate(); runSync(); }, REFRESH_MS);
+watchInstall((next) => { install = next; renderConnection(); });
+watchConnection((online) => {
+  const returned = online && state.online === false;
+  state.online = online;
+  renderConnection();
+  if (returned) loadClimate();
+  runSync();
+});
+startServiceWorker({
+  onState(next) { state.offlineReady = next; renderConnection(); },
+  onUpdate(next) { applyUpdate = next; renderConnection(); },
+  onData: (path) => (path.endsWith(".csv") ? loadArchive() : loadClimate()),
+});

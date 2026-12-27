@@ -224,11 +224,17 @@ const COLUMNS = {
 };
 export const MAX_CSV_CHARS = 1_000_000;
 
-const isCalendarDate = (value) => {
+/** Mill tolerance and gauge error can exceed the nominal value, but not by more than this. */
+export const maximumThickness = (nominal) => nominal * 1.2;
+
+export const isCalendarDate = (value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
+
+/** Null when the cell is empty or unclear, so that only an explicit "no" can clear a finding. */
+const readFlag = (text) => (/^(1|true|yes|نعم)$/i.test(text) ? true : /^(0|false|no|لا)$/i.test(text) ? false : null);
 
 /** Validates a whole field-inspection file before anything is applied. A missing course means course/CML 1. */
 export function readInspections(text, assets, defaultDates) {
@@ -257,20 +263,20 @@ export function readInspections(text, assets, defaultDates) {
     if (!quarterMatch) throw new CsvError("csvQuarter", { row });
     const quarter = Number(quarterMatch[1]) - 1;
 
-    const nominal = asset.points[pointNumber - 1].nominal;
+    const maximum = maximumThickness(asset.points[pointNumber - 1].nominal);
     const thickness = read("thickness") === "" ? NaN : Number(read("thickness"));
-    if (!(thickness > 0 && thickness <= nominal * 1.2)) {
-      throw new CsvError("csvThickness", { row, max: (nominal * 1.2).toFixed(1) });
+    if (!(thickness > 0 && thickness <= maximum)) {
+      throw new CsvError("csvThickness", { row, max: maximum.toFixed(1) });
     }
     const date = read("date") || defaultDates[quarter];
     if (!isCalendarDate(date) || date <= asset.installed) throw new CsvError("csvDate", { row });
 
-    const key = `${asset.id}:${pointNumber}:${quarter}`;
+    const key = `${asset.id}:${pointNumber}:${quarter}:${date}`;
     if (seen.has(key)) throw new CsvError("csvDuplicate", { row });
     seen.add(key);
     return {
       assetId: asset.id, point: pointNumber - 1, quarter,
-      reading: { thickness, date, method: read("method") || "UT", cui: /^(1|true|yes|نعم)$/i.test(read("cui")) },
+      reading: { thickness, date, method: read("method") || "UT", cui: readFlag(read("cui")) },
     };
   });
 }
