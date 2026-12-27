@@ -1,0 +1,5 @@
+project_id = "esgyuwrtnwlqaciaxqis"
+
+# Robots and sensors have no user session, so the function itself checks the `x-api-key` header.
+[functions.ingest-telemetry]
+verify_jwt = false

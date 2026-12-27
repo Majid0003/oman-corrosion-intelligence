@@ -1,4 +1,4 @@
-// Run with: node --test tests/*.test.mjs (Node 22 or later)
+// Run with: node --test tests/*.test.mjs (Node 22.18 or later)
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";

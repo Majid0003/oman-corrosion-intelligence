@@ -306,6 +306,38 @@ input[type="range"] { width: 100%; height: 22px; margin: 0; accent-color: var(--
 .notice { margin-top: 11px; color: #7fe5cf; font-size: 13px; }
 .notice.is-error { color: #ff9d94; }
 
+/* Telemetry gateway */
+.gateway { margin-bottom: 20px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.gateway > h3 { margin-top: 0; }
+.gateway h4 { margin-top: 16px; font-size: 13px; }
+.gateway .check { margin-top: 6px; }
+.gateway .check input { accent-color: var(--verdigris); }
+.gateway-state { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; }
+.gateway-state::before { content: ""; width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--muted); }
+.gateway-state[data-state="live"]::before { background: var(--healthy); animation: beacon 1.8s infinite; }
+.gateway-state:is([data-state="failed"], [data-state="setup"], [data-state="offline"])::before { background: var(--watch); }
+@keyframes beacon { from { box-shadow: 0 0 0 0 rgba(16, 185, 129, .6); } to { box-shadow: 0 0 0 9px rgba(16, 185, 129, 0); } }
+.gateway summary { margin-top: 10px; color: var(--verdigris); font-size: 12.5px; cursor: pointer; }
+.copy-row { display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; }
+.copy-row :is(code, pre) { flex: 1; min-width: 0; margin: 0; padding: 8px 10px; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, .28); font: 12px/1.5 ui-monospace, Consolas, monospace; }
+.copy-row code { overflow-wrap: anywhere; }
+.key-form { display: flex; gap: 8px; margin-top: 10px; }
+.key-form input { flex: 1; min-width: 0; min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--lift); }
+.ticker { display: grid; gap: 5px; max-height: 262px; margin-top: 8px; overflow-y: auto; }
+.ticker button { display: grid; gap: 2px; width: 100%; padding: 7px 10px; border-inline-start: 3px solid var(--status); border-radius: 9px; background: var(--lift); }
+.ticker button:hover { background: var(--lift-strong); }
+.ticker button > span { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; font-size: 12px; }
+.ticker time { color: var(--muted); }
+.ticker bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticker code, .telemetry-card code { font: 600 12px/1.6 ui-monospace, Consolas, monospace; }
+.chip-simulated { padding: 0 8px; border: 1px dashed var(--copper); border-radius: 99px; color: var(--copper); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.telemetry-card button { display: grid; gap: 3px; padding: 9px 13px; border-inline-start: 3px solid var(--status); border-radius: 13px; animation: arrive .35s ease-out; }
+.telemetry-card b { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.telemetry-card .icon { color: var(--verdigris); }
+@keyframes arrive { from { opacity: 0; transform: translateY(-8px); } }
+.button-dispatch { border-color: rgba(37, 211, 102, .45); background: rgba(37, 211, 102, .14); }
+.button-dispatch:hover { background: rgba(37, 211, 102, .24); }
+
 /* Map tools and timeline */
 .map-tools { position: absolute; z-index: 16; bottom: var(--gap); inset-inline-end: var(--gap); display: grid; gap: 3px; padding: 5px; border-radius: 15px; }
 .map-tools button { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; }
@@ -383,7 +415,12 @@ input[type="range"] { width: 100%; height: 22px; margin: 0; accent-color: var(--
   .map-tools, .app:has(.inspector:not([hidden])) .map-tools { bottom: calc(var(--nav) + var(--track) + var(--gap) * 2); inset-inline-end: var(--gap); }
   .app:not([data-panel=""]) .map-tools, .app:has(.inspector:not([hidden])) .map-tools { display: none; }
   .map-notes, .app:has(.inspector:not([hidden])) .map-notes { top: calc(var(--gap) * 2 + var(--bar) + 52px); inset-inline-end: var(--gap); }
-  .map-notes { grid-auto-flow: column; align-items: center; }
+  .map-notes { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+  .telemetry-card { display: flex; flex-basis: 100%; justify-content: flex-end; }
+  /* The strip above an open sheet is short. The asset gets it, and its details are in the sheet. */
+  .app:not([data-panel=""]) .telemetry-card, .app:has(.inspector:not([hidden])) .telemetry-card, .app:has(.inspector:not([hidden])) .kpis { display: none; }
+  .app:has(.inspector:not([hidden])) .map-notes { top: calc(var(--gap) * 2 + var(--bar)); }
+  .key-form input { font-size: 16px; }
   .demo-badge { font-size: 11px; }
   /* With no sheet open there is room for the colour controls on a second row. */
   .app[data-panel=""]:not(:has(.inspector:not([hidden]))) { --track: 104px; }

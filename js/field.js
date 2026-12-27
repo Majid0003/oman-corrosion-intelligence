@@ -6,8 +6,9 @@ const STORAGE_KEY = "rasd-field-readings";
 const CAMPAIGN_YEAR = INSPECTION_DATES[0].slice(0, 4);
 export const METHODS = ["UT", "UT scan", "PAUT", "IR + UT"];
 
-/** Today in Oman as YYYY-MM-DD. */
-export const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Muscat" });
+/** Calendar day in Oman as YYYY-MM-DD. */
+export const dayInOman = (moment) => new Date(moment).toLocaleDateString("sv-SE", { timeZone: "Asia/Muscat" });
+export const today = () => dayInOman(Date.now());
 
 /** Timeline position of a reading. After the campaign year it updates the last quarter, which holds the current state. */
 export const quarterOf = (date) =>
@@ -27,10 +28,10 @@ export function findProblem({ point, thickness, date }, asset, now = today()) {
   return null;
 }
 
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** A version 4 UUID. crypto.randomUUID is missing on plain HTTP, where the form still has to work. */
-function createId() {
+export function createId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;

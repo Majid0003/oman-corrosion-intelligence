@@ -1,6 +1,6 @@
 // Supabase link: the account and delivery of field readings to the tenant's own rows. No DOM.
 import { pointMinimum } from "./engineering.js";
-import { findAsset } from "./field.js";
+import { createId, findAsset } from "./field.js";
 import { HOME_REGION, REGIONS } from "./plant.js";
 
 // Both values are public. Access is decided by row-level security in supabase/schema.sql; never put a secret key here.
@@ -8,6 +8,8 @@ const SUPABASE_URL = "https://esgyuwrtnwlqaciaxqis.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_HeDbHqhqxADHmyQpRCdEgQ_4xmlIX0j";
 const AUTH_KEY = "rasd-auth";
 const REQUEST_TIMEOUT_MS = 15 * 1000;
+/** Address that robots and sensors send their readings to. */
+export const WEBHOOK_URL = `${SUPABASE_URL}/functions/v1/ingest-telemetry`;
 
 /** The Supabase client, or null when its library could not be loaded. */
 export const connectCloud = (library) => library?.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -41,7 +43,7 @@ const AUTH_PROBLEMS = {
 export const authProblem = (error) =>
   `auth.error.${error.name === "AuthRetryableFetchError" ? "network" : AUTH_PROBLEMS[error.code] ?? "other"}`;
 
-function take({ data, error, status }) {
+export function take({ data, error, status }) {
   if (error) throw Object.assign(new Error(error.message), { code: error.code, status });
   return data;
 }
@@ -50,14 +52,15 @@ function take({ data, error, status }) {
 const ensure = async (client, table, rows, onConflict) =>
   take(await client.from(table).upsert(rows, { onConflict, ignoreDuplicates: true }));
 
-async function registerSite(client, ownerId) {
+export async function registerSite(client, ownerId) {
   const { name, coordinates: [lng, lat] } = REGIONS.find(({ id }) => id === HOME_REGION);
   await ensure(client, "facilities", { owner_id: ownerId, name: name.ar, region: HOME_REGION, lat, lng }, "owner_id,name");
-  return take(await client.from("facilities").select("id").eq("name", name.ar).single()).id;
+  // The telemetry gateway calls this with a key that bypasses row-level security, so the owner is always named.
+  return take(await client.from("facilities").select("id").eq("owner_id", ownerId).eq("name", name.ar).single()).id;
 }
 
 /** Registers the assets that have readings, and returns their cloud ids by tag. */
-async function registerAssets(client, ownerId, facilityId, assets) {
+export async function registerAssets(client, ownerId, facilityId, assets) {
   await ensure(client, "assets", assets.map((asset) => ({
     owner_id: ownerId, facility_id: facilityId, code: asset.tag, name: asset.name.ar, asset_type: asset.kind,
     nominal_thickness: asset.points[0].nominal, t_min: Number(pointMinimum(asset, 0).toFixed(2)), courses_count: asset.points.length,
@@ -105,6 +108,101 @@ export async function syncReadings({ client, queue, assets, ownerId }) {
     return waiting.length && await deliver(client, queue, ownerId, waiting, assets) ? "failed" : "synced";
   } catch (error) {
     console.error("The readings could not be synced.", error);
-    return ["PGRST205", "42P01"].includes(error.code) ? "setup" : "failed";
+    return isMissing(error) ? "setup" : "failed";
   }
+}
+
+// ---------------------------------------------------------------- Telemetry gateway
+
+const hex = (bytes) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
+export const isDeviceKey = (key) => /^rasd_[0-9a-f]{64}$/.test(key ?? "");
+export const hashKey = async (key) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
+
+export const listDeviceKeys = async (client, ownerId) =>
+  take(await client.from("device_keys").select("id, name, created_at").eq("owner_id", ownerId).order("created_at"));
+
+/** Issues a key and returns it. The cloud receives only its hash, so this is the one time it can be read. */
+export async function createDeviceKey(client, ownerId, name) {
+  const key = `rasd_${hex(crypto.getRandomValues(new Uint8Array(32)))}`;
+  take(await client.from("device_keys").insert({ owner_id: ownerId, name, key_hash: await hashKey(key) }));
+  return key;
+}
+
+export const revokeDeviceKey = async (client, id) => take(await client.from("device_keys").delete().eq("id", id));
+
+const ROW = "id, course_number, measured_thickness, inspection_type, has_cui, inspected_at, device_id, received_at";
+const LOG_ROWS = 30;
+const RECHECK_MS = 5 * 1000;
+const isMissing = ({ code }) => ["PGRST205", "42P01", "42703"].includes(code);
+
+/** The readings that decide the plant's state, and the newest ones for the log. They can overlap. */
+async function loadTelemetry(client, ownerId) {
+  const [deciding, log] = await Promise.all([
+    client.from("latest_readings").select(`${ROW}, asset_code`).eq("owner_id", ownerId).not("received_at", "is", null)
+      .order("inspected_at", { ascending: false }),
+    client.from("inspections").select(`${ROW}, assets(code)`).eq("owner_id", ownerId).not("received_at", "is", null)
+      .order("received_at", { ascending: false }).limit(LOG_ROWS),
+  ]);
+  return [...take(deciding), ...take(log).map(withCode)];
+}
+
+const withCode = ({ assets, ...row }) => ({ ...row, asset_code: assets.code });
+
+/**
+ * Follows the account's telemetry until the returned function is called. `onRows(rows, live)` gets the saved readings first
+ * and again after every reconnection, so nothing sent during an outage is missed. `onState` gets "live", "failed" or
+ * "setup" when supabase/telemetry.sql has not been run.
+ */
+export function followTelemetry(client, ownerId, { onRows, onState }) {
+  let active = true, channel = null, recheck = null;
+  const deliver = (rows, live) => { if (active) onRows(rows, live); };
+  const setState = (state) => { if (active) onState(state); };
+  const report = (error) => {
+    console.error("The telemetry could not be read.", error);
+    setState(isMissing(error) ? "setup" : "failed");
+  };
+  const load = async (state, live = false) => {
+    if (!active) return;
+    try {
+      deliver(await loadTelemetry(client, ownerId), live);
+      if (state) setState(state);
+    } catch (error) {
+      report(error);
+    }
+  };
+  // A new topic each time: the client hands back the old channel while it is still closing.
+  // The channel must join with the account's token, or row-level security hides every reading from it.
+  client.realtime.setAuth().catch(report).then(() => {
+    if (!active) return;
+    channel = client.channel(`telemetry-${createId()}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "inspections", filter: `owner_id=eq.${ownerId}` }, async ({ new: row }) => {
+        if (!row.received_at) return;
+        try {
+          deliver([withCode(take(await client.from("inspections").select(`${ROW}, assets(code)`).eq("id", row.id).single()))], true);
+        } catch (error) {
+          report(error);
+        }
+      })
+      // SUBSCRIBED only means the channel was joined. The database stream starts later and is announced here, and readings
+      // saved before that are not sent, so they are read again now and once more shortly after.
+      // Anything new in that last read has just arrived.
+      .on("system", {}, ({ extension, status, message }) => {
+        if (extension !== "postgres_changes") return;
+        clearTimeout(recheck);
+        if (status !== "ok") return report(new Error(message));
+        recheck = setTimeout(load, RECHECK_MS, null, true);
+        return load("live");
+      })
+      .subscribe((status) => {
+        if (status === "CLOSED") return;
+        if (status !== "SUBSCRIBED") setState("failed");
+        return load();
+      });
+  });
+  return () => {
+    active = false;
+    clearTimeout(recheck);
+    if (channel) client.removeChannel(channel);
+  };
 }

@@ -1,5 +1,8 @@
 // Control-room interface: state, data loading, and panel rendering.
-import { authProblem, connectCloud, forgetAccount, savedAccount, syncReadings } from "./cloud.js";
+import {
+  WEBHOOK_URL, authProblem, connectCloud, createDeviceKey, followTelemetry, forgetAccount, listDeviceKeys, revokeDeviceKey, savedAccount, syncReadings,
+} from "./cloud.js";
+import { whatsAppLink } from "./dispatch.js";
 import {
   COLORS, CsvError, MAX_CSV_CHARS, OMR_TO_USD, RISK_ASSUMPTIONS, assessAsset, bySeverity, countByStatus, financialRisk,
   readInspections, remainingLife, saltAcceleration, summarizeArchive, thermalField,
@@ -9,9 +12,11 @@ import {
 } from "./field.js";
 import { AREAS, HOME_REGION, INSPECTION_DATES, REGIONS, SAMPLE_CSV, applyInspections, createAssets } from "./plant.js";
 import {
-  englishBriefing, englishNotes, formatDate, formatDateTime, formatMonth, formatNumber, getLanguage, localized, seaName, setLanguage, t,
+  englishBriefing, englishNotes, formatDate, formatDateTime, formatMonth, formatNumber, formatPacketTime, getLanguage, lifeText, localized,
+  pointName, recommendation, seaName, setLanguage, standard, t,
 } from "./i18n.js";
 import { startServiceWorker, watchConnection, watchInstall } from "./offline.js";
+import { keepPackets, packetFromRow, packetLife, receiveSimulated, recentPackets, simulatePacket } from "./telemetry.js";
 import { HEAT_GRADIENT, createTwin, wallLossColor } from "./twin3d.js";
 
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
@@ -25,11 +30,15 @@ const METALS = [
 ];
 const LANGUAGE_KEY = "rasd-language";
 const GUEST_KEY = "rasd-guest";
+const FOLLOW_KEY = "rasd-follow";
 const MIN_PASSWORD = 8;
 const SYNC_RETRY_MS = 60 * 1000;
 const STALE_AFTER_MS = 13 * 60 * 60 * 1000;
 const REFRESH_MS = 30 * 60 * 1000;
 const PLAY_STEP_MS = 1400;
+/** Shortest time between two camera moves caused by incoming readings. */
+const FOLLOW_INTERVAL_MS = 8000;
+const CARD_MS = 20 * 1000;
 const DEFAULT_AMBIENT_C = 30;
 const compactLayout = matchMedia("(max-width: 820px)");
 const singlePanelLayout = matchMedia("(max-width: 1120px)");
@@ -45,12 +54,15 @@ const state = {
   records: [], field: { assetId: "tank-101", point: 0, date: null, notice: null },
   online: null, offlineReady: "preparing",
   // `sync` is "synced", "failed" or "setup" (see syncReadings), or null until the cloud has answered.
+  // Telemetry packets, oldest first. `stream` is null for a guest, or "connecting", "live", "failed" or "setup".
+  packets: [], stream: null, keys: [], newKey: null, gatewayNotice: null,
   account: null, sync: null, auth: { mode: "signIn", busy: false, notice: null },
 };
 let assessments = [];
 let twin = null;
 let playTimer = null;
 let syncing = false, syncAgain = false, syncRetry = null;
+let stopFollowing = null, lastFollow = -Infinity, cardTimer = null;
 let applyUpdate = null;
 let install = null;
 
@@ -81,25 +93,16 @@ function show(element, markup) {
 
 const icon = (name) => html`<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const measure = (value, unit, digits = 0) => html`<bdi class="measure" dir="ltr">${formatNumber(value, digits)} <small>${unit}</small></bdi>`;
-const life = (rul) => (Number.isFinite(rul) && rul <= 50
-  ? `${formatNumber(rul, 1)} ${t("unit.years")}`
-  : t("over", { value: `50 ${t("unit.years")}` }));
 const statusChip = (status) => html`<span class="chip-status" style="--status:${COLORS[status]}">${t(`status.${status}`)}</span>`;
+const simulatedChip = () => html`<span class="chip-simulated">${t("gateway.simulated")}</span>`;
 const categoryBadge = (category) => html`<span class="category" data-category="${category}">${category}</span>`;
 const region = (id) => REGIONS.find((item) => item.id === id);
 const regionName = (id) => localized(region(id).name);
 const climateAt = (id) => state.status?.locations.find((item) => item.location_id === id) ?? null;
 const assessmentOf = (id) => assessments.find((item) => item.asset.id === id);
-const pointName = (asset, index) => t(asset.kind === "tank" ? "inspector.course" : "inspector.cml", { n: index + 1 });
-const standard = (asset) => (asset.kind === "tank" ? "API 653" : "API 570");
 const pointColor = (point) => (state.colorMode === "loss"
   ? wallLossColor((point.nominal - point.reading.thickness) / (point.nominal - point.minimum))
   : COLORS[point.status]);
-
-function recommendation(asset, point) {
-  if (point.reading.cui) return t("rec.cui");
-  return t(point.status === "critical" ? `rec.critical.${asset.kind}` : `rec.${point.status}`);
-}
 
 // ---------------------------------------------------------------- Header, timeline, legend
 
@@ -112,7 +115,7 @@ function renderKpis() {
   const item = (key, value, tone = "") => html`<div class="kpi ${tone}"><dt>${t(key)}</dt><dd>${value}</dd></div>`;
   show($("kpis"), html`
     ${STATUSES.map((status) => item(`kpi.${status}`, counts[status], `is-${status}`))}
-    ${item("kpi.rul", life(shortest))}
+    ${item("kpi.rul", lifeText(shortest))}
     ${item("kpi.alerts", alerts ?? "—", alerts ? "is-alert" : "")}
     ${item(stale ? "kpi.stale" : "kpi.updated", generated ? formatDateTime(generated) : t("kpi.noData"), stale ? "is-watch" : "")}`);
 }
@@ -183,7 +186,7 @@ function renderAssetTree() {
           <button type="button" class="asset-row" data-asset="${asset.id}" data-key="asset-${asset.id}" aria-current="${state.selected?.id === asset.id}">
             <span class="mini-stack is-${asset.kind}" aria-hidden="true">${points.map((point) => html`<i style="background:${pointColor(point)}"></i>`)}</span>
             <span class="asset-name"><b dir="ltr">${asset.tag}</b><span>${localized(asset.name)}</span></span>
-            <span class="asset-state">${statusChip(status)}<small>${points.some((point) => point.reading.cui) ? "CUI" : life(governing.rul)}</small></span>
+            <span class="asset-state">${statusChip(status)}<small>${points.some((point) => point.reading.cui) ? "CUI" : lifeText(governing.rul)}</small></span>
           </button>`)}
       </details>`)}`
     : html`<p class="empty">${t("assets.none")}</p>`);
@@ -237,12 +240,12 @@ function renderInspector() {
   show(panel, html`
     <div class="panel-head">
       <div><h2 id="inspector-title"><bdi dir="ltr">${asset.tag}</bdi> ${localized(asset.name)}</h2>
-        <p>${statusChip(point.status)} ${pointName(asset, point.index)} • ${QUARTERS[state.quarter]} • ${standard(asset)}</p></div>
+        <p>${statusChip(point.status)} ${point.reading.simulated && simulatedChip()} ${pointName(asset, point.index)} • ${QUARTERS[state.quarter]} • ${standard(asset)}</p></div>
       <button class="icon-button" type="button" data-close data-key="close" aria-label="${t("close")}">${icon("close")}</button>
     </div>
     <div class="inspector-body">
       <div class="metrics">
-        ${metric("inspector.rul", life(point.rul), fastRul === null ? standard(asset) : t("inspector.rulFast", { value: life(fastRul) }))}
+        ${metric("inspector.rul", lifeText(point.rul), fastRul === null ? standard(asset) : t("inspector.rulFast", { value: lifeText(fastRul) }))}
         ${metric("inspector.rate", measure(point.rate, "mm/yr", 3), point.shortTermRate === null
           ? t("inspector.longTerm", { years: formatNumber(point.years, 1) })
           : t("inspector.shortTerm", { rate: perYear(point.shortTermRate) }))}
@@ -251,6 +254,7 @@ function renderInspector() {
       </div>
       <p class="action" style="--status:${COLORS[point.status]}"><b>${t("inspector.action")}</b>${recommendation(asset, point)}</p>
       <button class="button" type="button" data-inspect data-key="inspect">${icon("field")}${t("field.new")}</button>
+      <a class="button button-dispatch" href="${whatsAppLink(assessAsset(asset, 3))}" target="_blank" rel="noopener noreferrer" data-key="dispatch">${icon("chat")}${t("dispatch.button")}</a>
 
       <h3>${t(asset.kind === "tank" ? "inspector.courses" : "inspector.cmls")}</h3>
       <div class="shell is-${asset.kind}">
@@ -430,11 +434,12 @@ function adoptAccount() {
     state.imports = [];
     state.notice = null;
     state.selected = null;
+    state.packets = [];
+    showCard(null);
     fieldInput("thickness").value = "";
   }
   state.field.notice = null;
-  state.account = next;
-  state.sync = null;
+  Object.assign(state, { account: next, sync: null, keys: [], newKey: null });
   if (next) {
     try { queue.claim(next.id); } catch (error) { console.error("The guest readings could not be moved to the account.", error); }
     $("auth-dialog").close();
@@ -443,6 +448,7 @@ function adoptAccount() {
   renderSelection();
   updateLayout();
   runSync();
+  followAccount();
 }
 
 async function submitAuth() {
@@ -491,6 +497,7 @@ async function startAccount() {
   const linkFailed = Boolean(error) || new URLSearchParams(location.search).has("code");
   if (linkFailed) history.replaceState(null, "", location.pathname);
   adoptAccount();
+  if (!stopFollowing) followAccount();
   if (!state.account && (linkFailed || !readPreference(GUEST_KEY))) openAuth(linkFailed ? { key: "auth.linkFailed", error: true } : null);
 }
 
@@ -547,7 +554,7 @@ function renderFieldPreview() {
   const result = assessWith(asset, input);
   show($("field-preview"), html`<dl class="facts">
       ${row(t("field.after"), statusChip(result.status))}
-      ${row(t("inspector.rul"), life(result.rul))}
+      ${row(t("inspector.rul"), lifeText(result.rul))}
       ${row(t("inspector.rate"), measure(result.rate, "mm/yr", 3))}
       ${row("T-min", measure(result.minimum, "mm", 1))}</dl>
     ${input.date < recorded.date ? html`<p class="caution">${t("field.older", { date: formatDate(recorded.date) })}</p>`
@@ -591,10 +598,12 @@ function renderField() {
   renderFieldQueue();
 }
 
-/** Demo data, then CSV imports and field readings from the oldest inspection to the newest. */
+/** Demo data, then CSV imports, telemetry and field readings from the oldest inspection to the newest. */
 function rebuildAssets() {
   state.assets = createAssets();
-  applyInspections(state.assets, oldestFirst([...state.imports, ...toUpdates(state.records, state.assets)]));
+  applyInspections(state.assets, oldestFirst([
+    ...state.imports, ...state.packets.map(({ update }) => update), ...toUpdates(state.records, state.assets),
+  ]));
   keepMoisture();
 }
 
@@ -849,8 +858,172 @@ function renderData() {
   notice.textContent = state.notice ? t(state.notice.key, { ...state.notice.params, file }) : "";
   notice.classList.toggle("is-error", Boolean(state.notice?.error));
   $("reset-button").hidden = !state.imports.length;
+  renderGateway();
   $("archive-size").textContent = state.archive ? t("data.archive", { rows: formatNumber(state.archive.rows) }) : "";
 }
+
+// ---------------------------------------------------------------- Telemetry gateway
+
+function streamState() {
+  if (!state.account) return "guest";
+  if (state.online === false) return "offline";
+  return state.stream ?? "connecting";
+}
+
+const packetAsset = (packet) => state.assets.find((asset) => asset.id === packet.update.assetId);
+/** Status of the measured spot in the packet's own quarter. */
+function packetStatus(packet) {
+  const { point, quarter } = packet.update;
+  return assessAsset(packetAsset(packet), quarter).points[point].status;
+}
+
+function packetLine(packet) {
+  const asset = packetAsset(packet), { point, reading } = packet.update;
+  return html`<code dir="ltr">${asset.tag} · ${asset.kind === "tank" ? "C" : "CML"}${point + 1} · ${formatNumber(reading.thickness, 2)} mm${reading.cui && " · CUI"}</code>`;
+}
+
+function renderGateway() {
+  const stream = streamState();
+  $("gateway-state").textContent = t(`gateway.state.${stream}`);
+  $("gateway-state").dataset.state = stream;
+  $("webhook-url").textContent = WEBHOOK_URL;
+  $("follow-packets").checked = readPreference(FOLLOW_KEY) !== "0";
+  const packets = recentPackets(state.packets);
+  show($("gateway-log"), html`
+    <h4>${t("gateway.log")}</h4>
+    ${packets.length ? html`<ol class="ticker">${packets.map((packet) => html`<li>
+      <button type="button" data-packet="${packet.id}" data-key="packet-${packet.id}" style="--status:${COLORS[packetStatus(packet)]}">
+        <span><time datetime="${new Date(packet.receivedAt).toISOString()}">${formatPacketTime(packet.receivedAt)}</time>${packet.simulated ? simulatedChip() : html`<bdi>${packet.deviceId}</bdi>`}</span>
+        <span>${packetLine(packet)}<small>${t("gateway.rul", { value: lifeText(packetLife(packetAsset(packet), packet.update)) })}</small></span>
+      </button></li>`)}</ol>` : html`<p class="hint">${t("gateway.empty")}</p>`}
+    <p class="hint">${t("gateway.logNote")}</p>
+    ${state.packets.some(({ simulated }) => simulated) && html`<button class="button" type="button" data-clear-simulated data-key="clear-simulated">${icon("trash")}${t("gateway.clear")}</button>`}`);
+
+  $("gateway-keys").hidden = !state.account || state.stream === "setup";
+  show($("key-list"), html`
+    ${state.newKey && html`<p class="caution">${t("gateway.newKey")}</p><div class="copy-row"><code id="new-key" dir="ltr" tabindex="0">${state.newKey}</code>
+      <button class="icon-button" type="button" data-copy="new-key" data-key="copy-key" aria-label="${t("gateway.copy")}">${icon("copy")}</button></div>`}
+    <ul class="queue">${state.keys.map(({ id, name, created_at: created }) => html`<li><div><bdi>${name}</bdi><small>${formatDate(created)}</small></div>
+      <button class="icon-button" type="button" data-revoke="${id}" aria-label="${t("gateway.revoke", { name })}">${icon("trash")}</button></li>`)}</ul>`);
+  const notice = state.gatewayNotice;
+  $("gateway-notice").textContent = notice ? t(notice.key) : "";
+  $("gateway-notice").classList.toggle("is-error", Boolean(notice?.error));
+}
+
+/** Latest packet, shown on the map for a while. */
+function showCard(packet) {
+  clearTimeout(cardTimer);
+  const card = $("telemetry-card");
+  if (!packet) return card.replaceChildren();
+  cardTimer = setTimeout(() => showCard(null), CARD_MS);
+  return show(card, html`<button type="button" class="glass" data-packet="${packet.id}" style="--status:${COLORS[packetStatus(packet)]}">
+    <b>${icon("radar")}${t("gateway.received")}${packet.simulated && simulatedChip()}</b>${packetLine(packet)}
+    <small>${formatPacketTime(packet.receivedAt)} • ${t("gateway.rul", { value: lifeText(packetLife(packetAsset(packet), packet.update)) })}</small></button>`);
+}
+
+/** Someone who is filling in a form keeps the screen; the radar and the log still show the reading. */
+function mayFollow() {
+  const typing = document.activeElement?.matches('select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])');
+  return readPreference(FOLLOW_KEY) !== "0" && !typing && !fieldInput("thickness").value && !document.querySelector("dialog[open]")
+    && performance.now() - lastFollow > FOLLOW_INTERVAL_MS;
+}
+
+function openPacket({ update: { assetId, point, quarter } }) {
+  stopPlaying();
+  const moved = state.selected?.id !== assetId;
+  state.quarter = quarter;
+  assess();
+  selectAsset(assetId, point);
+  if (!moved) twin?.focusAsset(assessmentOf(assetId).asset);
+}
+
+/** Adds packets that are not known yet. `present` shows the newest one: camera, radar and card. */
+function receivePackets(packets, present, follow = mayFollow) {
+  const known = new Set(state.packets.map(({ id }) => id));
+  const fresh = [...new Map(packets.map((packet) => [packet.id, packet])).values()].filter(({ id }) => !known.has(id));
+  if (!fresh.length) return;
+  state.packets = keepPackets([...state.packets, ...fresh]);
+  rebuildAssets();
+  const packet = present && fresh.reduce((newest, item) => (item.receivedAt > newest.receivedAt ? item : newest));
+  if (packet && follow()) {
+    lastFollow = performance.now();
+    openPacket(packet);
+  } else assess();
+  if (!packet) return;
+  showCard(packet);
+  twin?.pulse(packetAsset(packet), packet.update.point, COLORS[packetStatus(packet)]);
+}
+
+function pingRobot() {
+  receivePackets([receiveSimulated(simulatePacket(assessments, state.selected?.id), state.assets)], true, () => true);
+  // On a small screen the inspector has just replaced the button that had the focus.
+  if (!document.activeElement?.getClientRects().length) $("inspector").focus({ preventScroll: true });
+}
+
+function clearSimulated() {
+  state.packets = state.packets.filter(({ simulated }) => !simulated);
+  showCard(null);
+  rebuildAssets();
+  assess();
+  $("ping-button").focus();
+}
+
+/** Follows the live stream of the signed-in account, and drops the previous one. */
+function followAccount() {
+  stopFollowing?.();
+  stopFollowing = null;
+  Object.assign(state, { stream: null, gatewayNotice: null });
+  if (state.account && cloud) {
+    state.stream = "connecting";
+    stopFollowing = followTelemetry(cloud, state.account.id, {
+      onRows: (rows, live) => receivePackets(rows.map((row) => packetFromRow(row, state.assets)).filter(Boolean), live),
+      onState(stream) { state.stream = stream; renderGateway(); },
+    });
+    changeKeys(async () => {}, true);
+  }
+  renderGateway();
+}
+
+/**
+ * Runs `change`, then reads the keys again. `change` returns the new key, null to hide the last one, or nothing to leave it.
+ * A failed first read stays quiet: the stream state already explains it.
+ */
+async function changeKeys(change, quiet = false) {
+  const owner = state.account?.id;
+  state.gatewayNotice = null;
+  try {
+    const key = await change(owner);
+    if (state.account?.id !== owner) return false;
+    // Shown before the list is read again: this is the only copy, and the next request can fail.
+    if (key !== undefined) state.newKey = key;
+    renderGateway();
+    const keys = await listDeviceKeys(cloud, owner);
+    if (state.account?.id !== owner) return false;
+    state.keys = keys;
+  } catch (error) {
+    if (state.account?.id !== owner) return false;
+    if (!quiet) {
+      console.error("The device keys could not be changed.", error);
+      state.gatewayNotice = { key: "gateway.keysFailed", error: true };
+    }
+  }
+  renderGateway();
+  return !state.gatewayNotice;
+}
+
+async function copyText(id) {
+  try {
+    await navigator.clipboard.writeText($(id).textContent);
+    state.gatewayNotice = { key: "gateway.copied" };
+  } catch {
+    getSelection().selectAllChildren($(id));
+    state.gatewayNotice = { key: "gateway.copyFailed", error: true };
+  }
+  $("gateway-notice").textContent = t(state.gatewayNotice.key);
+  $("gateway-notice").classList.toggle("is-error", Boolean(state.gatewayNotice.error));
+}
+
+// ---------------------------------------------------------------- Import and report
 
 function importInspections(text, file) {
   try {
@@ -893,6 +1066,7 @@ function renderReport() {
     return rul < least.rul ? { rul, tag: item.asset.tag } : least;
   }, { rul: Infinity, tag: "" });
   const model = financeModel();
+  const simulated = assessments.filter(({ points }) => points.some(({ reading }) => reading.simulated)).map(({ asset }) => asset.tag);
   const inspected = INSPECTION_DATES[state.quarter].slice(0, 4);
   const actions = [...new Set(urgent.map(({ asset, governing }) => recommendation(asset, governing)))].map((text) => ({
     text, tags: urgent.filter(({ asset, governing }) => recommendation(asset, governing) === text).map(({ asset }) => asset.tag),
@@ -902,12 +1076,13 @@ function renderReport() {
       <dl><div><dt>${t("report.site")}</dt><dd>${regionName(HOME_REGION)}</dd></div><div><dt>${t("report.period")}</dt><dd>${QUARTERS[state.quarter]} ${inspected}</dd></div>
       <div><dt>${t("report.issued")}</dt><dd>${formatDate(Date.now())}</dd></div>${state.status && html`<div><dt>${t("report.data")}</dt><dd>${formatDateTime(state.status.generated_at)}</dd></div>`}</dl></header>
     <p class="report-notice">${t("report.notice")}</p>
+    ${simulated.length > 0 && html`<p class="report-notice"><b>${t("report.simulated", { tags: simulated.join(", ") })}</b></p>`}
     <h2>${t("report.summary")}</h2>
-    <p>${t("report.summaryText", { total: assessments.length, ...counts, rul: life(shortest.rul), tag: shortest.tag })}</p>
+    <p>${t("report.summaryText", { total: assessments.length, ...counts, rul: lifeText(shortest.rul), tag: shortest.tag })}</p>
     <h2>${t("report.priority")}</h2>
     ${urgent.length ? html`<table><thead><tr><th>${t("report.asset")}</th><th>${t("report.location")}</th><th>${t("report.status")}</th><th>${t("inspector.current")}</th><th>T-min</th><th>CR</th><th>RUL</th><th>${t("report.next")}</th></tr></thead>
       <tbody>${urgent.map(({ asset, governing, status }) => html`<tr><td><b dir="ltr">${asset.tag}</b> ${localized(asset.name)}</td><td>${pointName(asset, governing.index)}</td><td>${statusChip(status)}${governing.reading.cui && " CUI"}</td>
-        <td>${measure(governing.reading.thickness, "mm", 1)}</td><td>${measure(governing.minimum, "mm", 1)}</td><td>${measure(governing.rate, "mm/yr", 3)}</td><td>${life(governing.rul)}</td><td>${status === "critical" ? t("inspector.now") : formatDate(governing.nextInspection)}</td></tr>`)}</tbody></table>
+        <td>${measure(governing.reading.thickness, "mm", 1)}</td><td>${measure(governing.minimum, "mm", 1)}</td><td>${measure(governing.rate, "mm/yr", 3)}</td><td>${lifeText(governing.rul)}</td><td>${status === "critical" ? t("inspector.now") : formatDate(governing.nextInspection)}</td></tr>`)}</tbody></table>
       <h2>${t("report.recommendations")}</h2><ul>${actions.map(({ text, tags }) => html`<li><b dir="ltr">${tags.join(", ")}</b>: ${text}</li>`)}</ul>` : html`<p>${t("report.none")}</p>`}
     ${state.status && html`<h2>${t("report.climate")}</h2>
       <table><thead><tr><th>${t("report.region")}</th><th>${t("climate.temperature")}</th><th>${t("climate.humidity")}</th><th>${t("climate.chloride")}</th><th>${t("climate.wetness")}</th><th>${t("climate.carbon_steel")}</th><th>${t("climate.category")}</th></tr></thead>
@@ -931,7 +1106,7 @@ function updateLayout(animate = true) {
   const padding = { top: 90, right: 20, bottom: 110, left: 20 };
   if (compact) {
     const sheet = inspector ?? panel;
-    padding.top = 160;
+    padding.top = inspector ? 125 : 160;
     padding.bottom = sheet ? window.innerHeight - sheet.top : 190;
     // Keep clear of the map tools, which sit on the end side while no sheet is open.
     if (!sheet) padding[getLanguage() === "ar" ? "left" : "right"] = 64;
@@ -1232,6 +1407,39 @@ function bindEvents() {
     renderSelection();
     $("sample-button").focus();
   });
+  on("ping-button", "click", pingRobot);
+  on("follow-packets", "change", (event) => savePreference(FOLLOW_KEY, event.target.checked ? "1" : "0"));
+  onData("gateway", "copy", copyText);
+  onData("gateway-log", "clear-simulated", clearSimulated);
+  onData("key-list", "revoke", (id) => {
+    const { name } = state.keys.find((key) => key.id === id);
+    if (window.confirm(t("gateway.confirmRevoke", { name }))) changeKeys(() => revokeDeviceKey(cloud, id).then(() => null));
+  });
+  on("key-form", "submit", async (event) => {
+    event.preventDefault();
+    const form = event.target, button = form.querySelector("button"), name = form.elements.name.value.trim();
+    if (!name || button.disabled) return;
+    button.disabled = true;
+    if (await changeKeys((owner) => createDeviceKey(cloud, owner, name))) form.reset();
+    button.disabled = false;
+  });
+  for (const id of ["gateway-log", "telemetry-card"]) {
+    onData(id, "packet", (packetId) => {
+      const packet = state.packets.find((item) => item.id === packetId);
+      if (packet) openPacket(packet);
+    });
+  }
+  $("webhook-sample").textContent = `curl -X POST ${WEBHOOK_URL} \\
+  -H "x-api-key: $RASD_DEVICE_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "asset_id": "TK-610",
+    "course_number": 1,
+    "thickness_mm": 17.9,
+    "cui_detected": false,
+    "device_id": "crawler-07",
+    "device_type": "magnetic_crawler"
+  }'`;
   on("report-button", "click", () => window.print());
   window.addEventListener("beforeprint", renderReport);
 
@@ -1242,7 +1450,8 @@ function bindEvents() {
         state.basemap = state.basemap === "dark" ? "satellite" : "dark";
         twin?.setBasemap(state.basemap);
         renderBasemapButton();
-      } else if (tool === "home") goToRegion(HOME_REGION);
+      } else if (tool === "ping") pingRobot();
+      else if (tool === "home") goToRegion(HOME_REGION);
       else if (tool === "north") twin?.faceNorth();
       else twin?.zoomBy(tool === "zoomIn" ? 1 : -1);
     });
@@ -1263,7 +1472,7 @@ function showTooltip(hit) {
   if (!hit) return;
   const { asset, points } = assessmentOf(hit.assetId);
   const point = points[hit.point];
-  show(tooltip, html`<b><bdi dir="ltr">${asset.tag}</bdi> ${localized(asset.name)}</b><span>${pointName(asset, hit.point)} • ${measure(point.reading.thickness, "mm", 1)} • ${life(point.rul)}</span>${statusChip(point.status)}`);
+  show(tooltip, html`<b><bdi dir="ltr">${asset.tag}</bdi> ${localized(asset.name)}</b><span>${pointName(asset, hit.point)} • ${measure(point.reading.thickness, "mm", 1)} • ${lifeText(point.rul)}</span>${statusChip(point.status)}`);
   tooltip.style.transform = `translate(${Math.min(hit.x + 16, window.innerWidth - tooltip.offsetWidth - 12)}px, ${Math.min(hit.y + 16, window.innerHeight - tooltip.offsetHeight - 12)}px)`;
 }
 
@@ -1290,7 +1499,11 @@ watchConnection((online) => {
   state.online = online;
   state.sync = null;
   renderConnection();
-  if (returned) loadClimate();
+  if (returned) {
+    loadClimate();
+    if (stopFollowing) followAccount();
+  }
+  renderGateway();
   runSync();
 });
 startServiceWorker({
