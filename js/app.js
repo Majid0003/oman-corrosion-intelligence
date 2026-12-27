@@ -2,22 +2,26 @@
 import {
   WEBHOOK_URL, authProblem, connectCloud, createDeviceKey, followTelemetry, forgetAccount, listDeviceKeys, revokeDeviceKey, savedAccount, syncReadings,
 } from "./cloud.js";
+import { MIME, createWorkOrder, readCodes, serializeOrders } from "./cmms.js";
 import { whatsAppLink } from "./dispatch.js";
 import {
   COLORS, CsvError, MAX_CSV_CHARS, OMR_TO_USD, RISK_ASSUMPTIONS, assessAsset, bySeverity, countByStatus, financialRisk,
   readInspections, remainingLife, saltAcceleration, summarizeArchive, thermalField,
 } from "./engineering.js";
+import { createEvidenceStore, latestPhotos, photosAt } from "./evidence.js";
 import {
-  METHODS, assessWith, createQueue, createRecord, findProblem, oldestFirst, parseThickness, quarterOf, toCsv, toUpdates, today,
+  METHODS, assessWith, createId, createQueue, createRecord, findProblem, oldestFirst, parseThickness, quarterOf, toCsv, toUpdates, today,
 } from "./field.js";
 import { AREAS, HOME_REGION, INSPECTION_DATES, REGIONS, SAMPLE_CSV, applyInspections, createAssets } from "./plant.js";
 import {
   englishBriefing, englishNotes, formatDate, formatDateTime, formatMonth, formatNumber, formatPacketTime, getLanguage, lifeText, localized,
   pointName, recommendation, seaName, setLanguage, standard, t,
 } from "./i18n.js";
+import { COATINGS, filmThickness, planMaintenance, seasonalProfile } from "./planner.js";
 import { startServiceWorker, watchConnection, watchInstall } from "./offline.js";
 import { keepPackets, packetFromRow, packetLife, receiveSimulated, recentPackets, simulatePacket } from "./telemetry.js";
 import { HEAT_GRADIENT, createTwin, wallLossColor } from "./twin3d.js";
+import { ANALYSIS_SIZE, SAMPLES, gradeSurface, sampleSurface } from "./vision.js";
 
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
 const STATUSES = ["critical", "watch", "healthy"];
@@ -40,10 +44,16 @@ const PLAY_STEP_MS = 1400;
 const FOLLOW_INTERVAL_MS = 8000;
 const CARD_MS = 20 * 1000;
 const DEFAULT_AMBIENT_C = 30;
+const CODES_KEY = "rasd-cmms-codes";
+const GRADE_COLORS = ["#10b981", "#84cc16", "#facc15", "#f59e0b", "#f97316", "#ef4444"];
+const MAX_PHOTO_MB = 40;
+/** Longest side of the photo kept as evidence. */
+const PHOTO_SIZE = 1280;
 const compactLayout = matchMedia("(max-width: 820px)");
 const singlePanelLayout = matchMedia("(max-width: 1120px)");
 const $ = (id) => document.getElementById(id);
 const queue = createQueue(() => localStorage);
+const evidence = createEvidenceStore(() => indexedDB);
 const cloud = connectCloud(window.supabase);
 
 const state = {
@@ -56,6 +66,9 @@ const state = {
   // `sync` is "synced", "failed" or "setup" (see syncReadings), or null until the cloud has answered.
   // Telemetry packets, oldest first. `stream` is null for a guest, or "connecting", "live", "failed" or "setup".
   packets: [], stream: null, keys: [], newKey: null, gatewayNotice: null,
+  // Graded photos of this account, oldest first. `at` is the spot that `notice` is about and `shown` a photo picked from the gallery.
+  photos: [], vision: { busy: false, notice: null, at: null, shown: null, mask: true, sample: 0 },
+  planRegion: HOME_REGION, order: { spots: null, system: "sap", format: "json" },
   account: null, sync: null, auth: { mode: "signIn", busy: false, notice: null },
 };
 let assessments = [];
@@ -65,6 +78,8 @@ let syncing = false, syncAgain = false, syncRetry = null;
 let stopFollowing = null, lastFollow = -Infinity, cardTimer = null;
 let applyUpdate = null;
 let install = null;
+/** Where the photo being picked belongs: the file window stays open while the interface can change behind it. */
+let photoSpot = null;
 
 // ---------------------------------------------------------------- Markup helpers
 
@@ -85,9 +100,9 @@ const html = (strings, ...values) =>
 /** Replaces an element's content while keeping keyboard focus and open/closed sections. */
 function show(element, markup) {
   const focused = element.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-  const closed = new Set([...element.querySelectorAll("details[data-key]:not([open])")].map((node) => node.dataset.key));
+  const opened = new Map([...element.querySelectorAll("details[data-key]")].map((node) => [node.dataset.key, node.open]));
   element.innerHTML = markup.text;
-  for (const node of element.querySelectorAll("details[data-key]")) if (closed.has(node.dataset.key)) node.open = false;
+  for (const node of element.querySelectorAll("details[data-key]")) if (opened.has(node.dataset.key)) node.open = opened.get(node.dataset.key);
   if (focused) element.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -255,6 +270,7 @@ function renderInspector() {
       <p class="action" style="--status:${COLORS[point.status]}"><b>${t("inspector.action")}</b>${recommendation(asset, point)}</p>
       <button class="button" type="button" data-inspect data-key="inspect">${icon("field")}${t("field.new")}</button>
       <a class="button button-dispatch" href="${whatsAppLink(assessAsset(asset, 3))}" target="_blank" rel="noopener noreferrer" data-key="dispatch">${icon("chat")}${t("dispatch.button")}</a>
+      <button class="button" type="button" data-order data-key="order">${icon("order")}${t("cmms.button")}</button>
 
       <h3>${t(asset.kind === "tank" ? "inspector.courses" : "inspector.cmls")}</h3>
       <div class="shell is-${asset.kind}">
@@ -264,6 +280,12 @@ function renderInspector() {
           <i style="width:${Math.max(3, Math.min(100, (100 * (item.reading.thickness - item.minimum)) / (item.nominal - item.minimum))).toFixed(0)}%"></i>
         </button>`)}
       </div>
+
+      <h3>${t("vision.title")} • ${pointName(asset, point.index)}</h3>
+      <div class="vision">${visionMarkup(asset, point.index, "inspector")}</div>
+
+      <h3>${t("plan.title")} • ${pointName(asset, point.index)}</h3>
+      ${planMarkup(asset, point.index)}
 
       <h3>${t("inspector.curve")} • ${pointName(asset, point.index)}</h3>
       ${thicknessChart(asset, point.index)}
@@ -288,7 +310,7 @@ function renderInspector() {
     </div>`);
   panel.dataset.asset = asset.id;
   panel.querySelector(".inspector-body").scrollTop = sameAsset ? scroll : 0;
-  drawThermal(panel.querySelector("canvas"), asset, point, climate?.temperature_c ?? DEFAULT_AMBIENT_C);
+  drawThermal(panel.querySelector(".thermal canvas"), asset, point, climate?.temperature_c ?? DEFAULT_AMBIENT_C);
 }
 
 const IRON_PALETTE = [[4, 3, 26], [58, 8, 112], [150, 18, 120], [216, 62, 60], [247, 148, 30], [253, 222, 92], [255, 253, 232]];
@@ -435,15 +457,23 @@ function adoptAccount() {
     state.notice = null;
     state.selected = null;
     state.packets = [];
+    state.photos = [];
+    state.order.spots = null;
+    $("order-dialog").close();
     showCard(null);
     fieldInput("thickness").value = "";
   }
   state.field.notice = null;
+  Object.assign(state.vision, { notice: null, shown: null });
   Object.assign(state, { account: next, sync: null, keys: [], newKey: null });
   if (next) {
     try { queue.claim(next.id); } catch (error) { console.error("The guest readings could not be moved to the account.", error); }
     $("auth-dialog").close();
   }
+  for (const photo of state.photos) photo.ownerId = next?.id ?? null;
+  (next ? evidence.claim(next.id) : Promise.resolve())
+    .catch((error) => console.warn("The guest photos could not be moved to the account.", error)).then(loadPhotos);
+  photosChanged();
   refreshRecords();
   renderSelection();
   updateLayout();
@@ -595,6 +625,7 @@ function renderField() {
   $("field-notice").textContent = notice ? t(notice.key, { ...notice.params, point: notice.at && pointName(...notice.at) }) : "";
   $("field-notice").classList.toggle("is-error", Boolean(notice?.error));
   renderFieldPreview();
+  renderFieldVision();
   renderFieldQueue();
 }
 
@@ -661,13 +692,7 @@ function deleteReading(id) {
   $("panel").focus({ preventScroll: true });
 }
 
-function exportReadings() {
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([toCsv(state.records, state.assets)], { type: "text/csv" }));
-  link.download = `rasd-field-readings-${today()}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-}
+const exportReadings = () => saveFile(toCsv(state.records, state.assets), MIME.csv, `rasd-field-readings-${today()}.csv`);
 
 async function runSync() {
   clearTimeout(syncRetry);
@@ -1023,6 +1048,310 @@ async function copyText(id) {
   $("gateway-notice").classList.toggle("is-error", Boolean(state.gatewayNotice.error));
 }
 
+// ---------------------------------------------------------------- Visual inspection, maintenance plan and work orders
+
+const accountPhotos = (photos) => photos.filter((photo) => photo.ownerId === (state.account?.id ?? null));
+const latestPhoto = (assetId, point) => photosAt(state.photos, assetId, point).at(-1) ?? null;
+/** State after the last survey. Plans and orders look ahead, so the timeline does not change them. */
+const latestAssessment = (id) => assessAsset(state.assets.find((asset) => asset.id === id), 3);
+const photoLabels = (photo) => {
+  const asset = state.assets.find((item) => item.id === photo.assetId);
+  return { tag: asset.tag, point: pointName(asset, photo.point), grade: photo.grade, date: formatDate(photo.date) };
+};
+const gradeBadge = (grade) => html`<b class="grade" style="--grade:${GRADE_COLORS[grade]}">Ri ${grade}</b>`;
+
+function photosChanged() {
+  twin?.setPhotos(latestPhotos(state.photos).map((photo) => (
+    { ...photo, color: GRADE_COLORS[photo.grade], title: t("vision.open", photoLabels(photo)) })));
+  renderInspector();
+  if (shownTab() === "field") renderFieldVision();
+}
+
+async function loadPhotos() {
+  const owner = state.account?.id ?? null;
+  let stored = [];
+  try { stored = await evidence.all(); } catch (error) { console.warn("Stored photos are not available.", error); }
+  if ((state.account?.id ?? null) !== owner) return;
+  const known = new Set(stored.map(({ id }) => id));
+  const valid = stored.filter(({ assetId, point }) => state.assets.find((asset) => asset.id === assetId)?.points[point]);
+  state.photos = accountPhotos([...valid, ...state.photos.filter(({ id, unsaved }) => unsaved && !known.has(id))]);
+  photosChanged();
+}
+
+function drawOn(width, height, paint) {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width));
+  canvas.height = Math.max(1, Math.round(height));
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.imageSmoothingQuality = "high";
+  // Transparent areas would otherwise be read as black.
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  paint(context, canvas);
+  return { canvas, context };
+}
+const scaled = (source, longest) => {
+  const share = Math.min(1, longest / Math.max(source.width, source.height));
+  return drawOn(source.width * share, source.height * share, (context, canvas) => context.drawImage(source, 0, 0, canvas.width, canvas.height));
+};
+
+/** Grades a decoded image and prepares the copies that are kept: the photo, the photo with its defects marked, and a thumbnail. */
+function analysePhoto(source) {
+  const { canvas, context } = scaled(source, ANALYSIS_SIZE);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+  const { mask, ...result } = gradeSurface(pixels);
+  const thumb = drawOn(132, 108, (thumbContext, { width, height }) => {
+    const share = Math.max(width / canvas.width, height / canvas.height);
+    thumbContext.drawImage(canvas, (width - canvas.width * share) / 2, (height - canvas.height * share) / 2, canvas.width * share, canvas.height * share);
+  }).canvas.toDataURL("image/jpeg", 0.75);
+  const tints = [null, [255, 32, 32], [40, 120, 255]];
+  mask.forEach((kind, index) => {
+    if (kind) for (let i = 0; i < 3; i += 1) pixels.data[index * 4 + i] = pixels.data[index * 4 + i] * 0.35 + tints[kind][i] * 0.65;
+  });
+  context.putImageData(pixels, 0, 0);
+  return { ...result, thumb, marked: canvas.toDataURL("image/jpeg", 0.8), image: scaled(source, PHOTO_SIZE).canvas.toDataURL("image/jpeg", 0.82) };
+}
+
+/** Grades a photo and pins it to the spot that was chosen when the photo was requested. `file` is null for a sample. */
+async function inspectPhoto({ assetId, point }, file = null) {
+  if (state.vision.busy) return;
+  const ownerId = state.account?.id ?? null, at = `${assetId}:${point}`;
+  const finish = (notice) => { Object.assign(state.vision, { busy: false, notice, at }); photosChanged(); };
+  Object.assign(state.vision, { busy: true, notice: null, at, shown: null });
+  photosChanged();
+  let source, result;
+  try {
+    // Lets the browser show the busy state before the pixels are read.
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    if (file) {
+      if (file.size > MAX_PHOTO_MB * 1024 * 1024) throw new Error("The photo is too large.");
+      source = await createImageBitmap(file, { imageOrientation: "from-image" });
+    } else {
+      const { data, width, height } = sampleSurface(SAMPLES[state.vision.sample % SAMPLES.length]);
+      source = drawOn(width, height, (context) => context.putImageData(new ImageData(data, width, height), 0, 0)).canvas;
+      state.vision.sample += 1;
+    }
+    result = analysePhoto(source);
+  } catch (error) {
+    console.warn("The photo could not be graded.", error);
+    return finish({ key: "vision.unreadable", params: { max: MAX_PHOTO_MB }, error: true });
+  } finally {
+    source?.close?.();
+  }
+  const photo = { id: createId(), ownerId, assetId, point, date: today(), createdAt: new Date().toISOString(), sample: !file, ...result };
+  let saved = true;
+  try {
+    await evidence.add(photo);
+    navigator.storage?.persist?.().catch(() => { /* best effort */ });
+  } catch (error) {
+    console.warn("The photo could not be stored.", error);
+    saved = false;
+    photo.unsaved = true;
+  }
+  // The account may have changed meanwhile; the photo stays with the one that took it.
+  if ((state.account?.id ?? null) === ownerId) state.photos.push(photo);
+  finish(saved ? { key: "vision.saved", params: { assetId, point } } : { key: "vision.notSaved", error: true });
+}
+
+async function deletePhoto(id) {
+  const photo = state.photos.find((item) => item.id === id);
+  if (!window.confirm(t("vision.confirmDelete", photoLabels(photo)))) return;
+  try {
+    if (!photo.unsaved) await evidence.remove(id);
+    state.photos = state.photos.filter((item) => item.id !== id);
+    Object.assign(state.vision, { notice: null, shown: null });
+  } catch (error) {
+    console.warn(error);
+    Object.assign(state.vision, { notice: { key: "vision.deleteFailed", error: true }, at: `${photo.assetId}:${photo.point}` });
+  }
+  photosChanged();
+}
+
+/** The photo tools and evidence of one spot. `place` keeps focus keys apart between the form and the inspector. */
+function visionMarkup(asset, point, place) {
+  const { busy, notice, at, mask } = state.vision;
+  const here = photosAt(state.photos, asset.id, point);
+  const photo = here.find(({ id }) => id === state.vision.shown) ?? here.at(-1);
+  const all = state.photos.filter(({ assetId }) => assetId === asset.id);
+  const fact = (key, value) => html`<div><dt>${t(key)}</dt><dd>${value}</dd></div>`;
+  const button = (action, symbol) => html`<button class="button" type="button" data-photo-action="${action}" data-key="${place}-${action}" ${busy && html`disabled`}>${icon(symbol)}${t(`vision.${action}`)}</button>`;
+  const percent = (value) => html`<bdi dir="ltr">${formatNumber(value, 2)}%</bdi>`;
+  return html`
+    <p class="hint">${t("vision.hint")}</p>
+    <div class="vision-buttons">${button("camera", "camera")}${button("upload", "upload")}${button("sample", "image")}</div>
+    <p class="notice ${notice?.error && at === `${asset.id}:${point}` ? "is-error" : ""}" role="status">${busy ? t("vision.busy")
+      : notice && at === `${asset.id}:${point}` && t(notice.key, { ...notice.params, tag: asset.tag, point: pointName(asset, point) })}</p>
+    ${photo ? html`<figure class="evidence">
+      <div class="evidence-image"><img src="${mask ? photo.marked : photo.image}" alt="${t("vision.alt", photoLabels(photo))}">${gradeBadge(photo.grade)}${photo.sample && html`<span class="chip-simulated">${t("vision.sampleTag")}</span>`}</div>
+      <figcaption>
+        <dl class="facts">
+          ${fact("vision.grade", html`<bdi dir="ltr">Ri ${photo.grade}</bdi>`)}
+          ${fact("vision.area", percent(photo.area))}
+          ${fact("vision.kind", t(`vision.type.${photo.type}`))}
+          ${photo.flaking > 0 && fact("vision.flaking", percent(photo.flaking))}
+          ${fact("vision.spots", formatNumber(photo.spots))}
+          ${fact("vision.date", formatDate(photo.date))}
+        </dl>
+        ${photo.warnings.map((warning) => html`<p class="caution">${t(`vision.warn.${warning}`)}</p>`)}
+        <div class="button-row">
+          <button class="button" type="button" data-photo-action="mask" data-key="${place}-mask" aria-pressed="${String(mask)}">${icon("layers")}${t("vision.mask")}</button>
+          <button class="button" type="button" data-photo-delete="${photo.id}" data-key="${place}-delete">${icon("trash")}${t("vision.delete")}</button>
+        </div>
+        ${mask && html`<p class="hint">${t("vision.maskKey")}</p>`}
+      </figcaption></figure>` : html`<p class="hint">${t("vision.none")}</p>`}
+    ${all.length > 1 && html`<div class="gallery" role="group" aria-label="${t("vision.gallery")}">${[...all].reverse().map((item) => html`
+      <button type="button" data-photo-open="${item.id}" data-key="${place}-photo-${item.id}" style="--grade:${GRADE_COLORS[item.grade]}" aria-pressed="${String(item === photo)}" aria-label="${t("vision.open", photoLabels(item))}">
+        <img src="${item.thumb}" alt="">${pointName(asset, item.point)}</button>`)}</div>`}
+    <p class="hint">${t("vision.note")}</p>`;
+}
+
+function renderFieldVision() {
+  const { assetId, point } = state.field;
+  const asset = fieldAsset();
+  show($("field-vision"), html`<h3>${t("vision.title")}</h3><p class="hint">${t("vision.target", { tag: asset.tag, point: pointName(asset, point) })}</p>
+    ${visionMarkup(asset, point, `field-${assetId}`)}`);
+}
+
+function planFor(asset, point, regionId) {
+  return planMaintenance({
+    asset, point, today: today(), profile: state.archive && seasonalProfile(state.archive, regionId),
+    category: climateAt(regionId)?.estimated_iso_9223_category ?? null, grade: latestPhoto(asset.id, point.index)?.grade ?? null,
+  });
+}
+
+const monthYear = (month) => `${formatMonth(month, "long")} ${month.slice(0, 4)}`;
+const windowText = ({ from, to }) => (from.slice(0, 4) === to.slice(0, 4)
+  ? `${formatMonth(from, "long")} – ${monthYear(to)}` : `${monthYear(from)} – ${monthYear(to)}`);
+const planWindow = (plan) => (plan.window ? windowText(plan.window) : t("plan.now", { date: formatDate(plan.finish) }));
+
+function seasonChart(profile, plan) {
+  const highest = (metric) => Math.max(...profile.map((item) => item[metric]), 0.1);
+  const humidity = highest("humidity"), chloride = highest("chloride");
+  const start = today().slice(0, 7);
+  const months = Array.from({ length: 12 }, (_, index) => new Date(Date.UTC(Number(start.slice(0, 4)), Number(start.slice(5)) - 1 + index, 1)).toISOString().slice(0, 7));
+  return html`<ol class="season" aria-label="${t("plan.season")}">${months.map((month) => {
+    const item = profile[Number(month.slice(5)) - 1];
+    const label = t("plan.month", { month: monthYear(month), humidity: formatNumber(item.humidity), chloride: formatNumber(item.chloride) });
+    const mark = plan.window && month >= plan.window.from && month <= plan.window.to ? "is-window" : month === plan.peak ? "is-peak" : "";
+    return html`<li class="${mark}" title="${label}" aria-label="${label}"><i style="height:${((100 * item.humidity) / humidity).toFixed(0)}%"></i><i style="height:${((100 * item.chloride) / chloride).toFixed(0)}%"></i><span>${month.slice(5)}</span></li>`;
+  })}</ol><p class="season-key"><span>${t("plan.humidity")}</span><span>${t("plan.chloride")}</span></p>`;
+}
+
+function planMarkup(asset, index) {
+  const point = latestAssessment(asset.id).points[index];
+  const plan = planFor(asset, point, state.planRegion);
+  const profile = state.archive && seasonalProfile(state.archive, state.planRegion);
+  const category = climateAt(state.planRegion)?.estimated_iso_9223_category;
+  const { sa, standard: coatingStandard } = COATINGS[plan.coating];
+  const fact = (key, value, note) => html`<div><dt>${t(key)}</dt><dd>${value}${note && html`<small>${note}</small>`}</dd></div>`;
+  return html`<div class="plan">
+    <label class="field"><span>${t("plan.region")}</span><select data-plan-region data-key="plan-region">${REGIONS.map(({ id }) => html`<option value="${id}" ${id === state.planRegion && html`selected`}>${regionName(id)}</option>`)}</select></label>
+    <p class="action" style="--status:${COLORS[point.status]}"><b>${t("plan.window")}: ${planWindow(plan)}</b>${t(`plan.urgency.${plan.urgency}`, { date: formatDate(plan.deadline) })}</p>
+    ${plan.window ? html`<p class="hint">${t("plan.beforePeak", { month: monthYear(plan.peak) })}</p>` : null}
+    ${plan.early && html`<p class="hint">${t("plan.ideal", { window: windowText(plan.ideal) })}</p>`}
+    ${plan.coatingDue && html`<p class="caution">${t("plan.photoDue", { grade: latestPhoto(asset.id, index).grade })}</p>`}
+    ${profile ? seasonChart(profile, plan) : html`<p class="hint">${t(state.archiveFailed ? "climate.archiveFailed" : state.archive ? "plan.noSeason" : "climate.loading")}</p>`}
+    <dl class="facts">
+      ${fact("plan.thickness", measure(plan.thicknessAtFinish, "mm", 1), t("plan.basis"))}
+      ${fact("plan.coating", t(`coating.${plan.coating}`), html`<bdi dir="ltr">${coatingStandard}</bdi>`)}
+      ${fact("plan.film", measure(filmThickness(plan.coating), "µm"), html`<bdi dir="ltr">${COATINGS[plan.coating].layers.filter(([, microns]) => microns).map(([, microns]) => microns).join(" + ")}</bdi>`)}
+      ${fact("plan.prep", t("plan.prepText", { grade: `\u2066${sa}\u2069` }))}
+      ${fact("plan.area", measure(plan.area, "m²"), t(`plan.scope.${plan.scope}`))}
+    </dl>
+    ${asset.insulated ? html`<p class="hint">${t("plan.insulated", { value: asset.temperature })}</p>`
+      : category && category < "C5" && html`<p class="hint">${t("plan.category", { category })}</p>`}
+    <h4>${t("plan.cost")}</h4>
+    <p class="plan-cost"><strong>${omr(plan.cost.total)}</strong><span>${usd(plan.cost.total)}</span></p>
+    <p class="hint">${t("plan.costRange", { low: formatNumber(plan.cost.low), high: formatNumber(plan.cost.high) })}</p>
+    <details data-key="plan-cost"><summary><span>${t("plan.costDetail")}</span>${icon("chevron")}</summary>
+      <dl class="facts">${plan.cost.items.map(([key, value]) => html`<div><dt>${t(`plan.cost.${key}`)}</dt><dd>${omr(value)}</dd></div>`)}</dl></details>
+    <p class="hint">${t("plan.note")}</p>
+  </div>`;
+}
+
+const urgentNow = () => state.assets.map((asset) => assessAsset(asset, 3)).filter(({ status }) => status !== "healthy").sort(bySeverity);
+
+/** Orders for a list of `{ assetId, point }`, each with the plan it came from. */
+function ordersFor(spots, regionId, createdAt) {
+  return spots.map(({ assetId, point: index }) => {
+    const { asset, points } = latestAssessment(assetId);
+    const point = points[index], plan = planFor(asset, point, regionId);
+    const order = createWorkOrder({
+      asset, point, plan, photo: latestPhoto(assetId, index), siteName: regionName(HOME_REGION), climateName: regionName(regionId), createdAt,
+    });
+    return { order, plan, asset, point };
+  });
+}
+const urgentSpots = () => urgentNow().map(({ asset, governing }) => ({ assetId: asset.id, point: governing.index }));
+/** Muscat time with its offset, which both systems accept. */
+const muscatNow = () => `${new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 19)}+04:00`;
+
+function readOrderCodes() {
+  let saved = null;
+  try { saved = JSON.parse(readPreference(CODES_KEY)); } catch { /* unreadable: the defaults apply */ }
+  return readCodes(saved);
+}
+
+function openOrder(spots, { batch = false, regionId = HOME_REGION } = {}) {
+  state.order = { ...state.order, spots, batch, regionId, createdAt: muscatNow(), notice: null };
+  for (const [name, value] of Object.entries(readOrderCodes())) $("order-codes").elements[name].value = value;
+  renderOrder();
+  if (!$("order-dialog").open) $("order-dialog").showModal();
+}
+
+function renderOrder() {
+  const { spots, batch, regionId, createdAt, system, format, notice } = state.order;
+  if (!spots) return;
+  const entries = ordersFor(spots, regionId, createdAt), orders = entries.map(({ order }) => order);
+  state.order.text = serializeOrders(system, format, orders, readOrderCodes());
+  const fact = (key, value) => html`<div><dt>${t(key)}</dt><dd>${value}</dd></div>`;
+  const [{ order, plan, asset, point }] = entries;
+  $("order-title").textContent = t(batch ? "cmms.batchTitle" : "cmms.title", { count: orders.length });
+  show($("order-summary"), html`
+    ${batch ? html`<div class="order-table" tabindex="0" role="region" aria-label="${t("report.orders")}"><table>
+      <thead><tr><th>${t("cmms.number")}</th><th>${t("cmms.tag")}</th><th>${t("cmms.failure")}</th><th>${t("cmms.priority")}</th></tr></thead>
+      <tbody>${orders.map((item) => html`<tr><td><bdi dir="ltr">${item.number}</bdi></td><td><b dir="ltr">${item.tag}</b></td><td>${t(`failure.${item.failure}`)}</td><td>${t(`cmms.priority.${item.priority}`)}</td></tr>`)}</tbody></table></div>`
+    : html`<dl class="facts">
+      ${fact("cmms.tag", html`<bdi dir="ltr">${order.tag}</bdi> • ${pointName(asset, point.index)}`)}
+      ${fact("cmms.number", html`<bdi dir="ltr">${order.number}</bdi>`)}
+      ${fact("cmms.failure", html`${t(`failure.${order.failure}`)} <bdi dir="ltr">(${system === "sap" ? order.damage : order.problem})</bdi>`)}
+      ${fact("cmms.priority", t(`cmms.priority.${order.priority}`))}
+      ${fact("plan.window", planWindow(plan))}
+      ${fact("inspector.action", recommendation(asset, point))}
+      ${fact("plan.cost", html`${omr(plan.cost.total)} • ${usd(plan.cost.total)}`)}</dl>`}
+    ${orders.some(({ trial }) => trial) && html`<p class="caution">${t("cmms.trial")}</p>`}`);
+  for (const button of $("order-systems").children) button.setAttribute("aria-pressed", String(button.dataset.system === system));
+  for (const button of $("order-formats").children) button.setAttribute("aria-pressed", String(button.dataset.format === format));
+  $("order-preview").textContent = state.order.text;
+  $("order-download").querySelector("span").textContent = t("cmms.download", { format: format.toUpperCase() });
+  $("order-notice").textContent = notice ? t(notice.key) : "";
+  $("order-notice").classList.toggle("is-error", Boolean(notice?.error));
+}
+
+function saveFile(text, type, name) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+function downloadOrder() {
+  const { spots, batch, system, format, text } = state.order;
+  const tag = batch ? `${spots.length}-orders` : state.assets.find(({ id }) => id === spots[0].assetId).tag;
+  saveFile(text, MIME[format], `rasd-${system}-${tag}-${today()}.${format}`);
+}
+
+async function copyOrder() {
+  try {
+    await navigator.clipboard.writeText(state.order.text);
+    state.order.notice = { key: "cmms.copied" };
+  } catch {
+    state.order.notice = { key: "gateway.copyFailed", error: true };
+  }
+  renderOrder();
+}
+
 // ---------------------------------------------------------------- Import and report
 
 function importInspections(text, file) {
@@ -1071,6 +1400,8 @@ function renderReport() {
   const actions = [...new Set(urgent.map(({ asset, governing }) => recommendation(asset, governing)))].map((text) => ({
     text, tags: urgent.filter(({ asset, governing }) => recommendation(asset, governing) === text).map(({ asset }) => asset.tag),
   }));
+  const proposed = ordersFor(urgentSpots(), HOME_REGION, muscatNow());
+  const photos = latestPhotos(state.photos);
   show($("report"), html`
     <header><div><h1>${t("report.title")}</h1><p>${t("brand.name")} • ${t("brand.tagline")}</p></div>
       <dl><div><dt>${t("report.site")}</dt><dd>${regionName(HOME_REGION)}</dd></div><div><dt>${t("report.period")}</dt><dd>${QUARTERS[state.quarter]} ${inspected}</dd></div>
@@ -1084,6 +1415,15 @@ function renderReport() {
       <tbody>${urgent.map(({ asset, governing, status }) => html`<tr><td><b dir="ltr">${asset.tag}</b> ${localized(asset.name)}</td><td>${pointName(asset, governing.index)}</td><td>${statusChip(status)}${governing.reading.cui && " CUI"}</td>
         <td>${measure(governing.reading.thickness, "mm", 1)}</td><td>${measure(governing.minimum, "mm", 1)}</td><td>${measure(governing.rate, "mm/yr", 3)}</td><td>${lifeText(governing.rul)}</td><td>${status === "critical" ? t("inspector.now") : formatDate(governing.nextInspection)}</td></tr>`)}</tbody></table>
       <h2>${t("report.recommendations")}</h2><ul>${actions.map(({ text, tags }) => html`<li><b dir="ltr">${tags.join(", ")}</b>: ${text}</li>`)}</ul>` : html`<p>${t("report.none")}</p>`}
+    ${proposed.length > 0 && html`<h2>${t("report.orders")}</h2>
+      <table><thead><tr><th>${t("cmms.number")}</th><th>${t("cmms.tag")}</th><th>${t("cmms.failure")}</th><th>${t("cmms.priority")}</th><th>${t("report.window")}</th><th>${t("plan.coating")}</th><th>${t("plan.cost")}</th></tr></thead>
+      <tbody>${proposed.map(({ order, plan, asset, point }) => html`<tr><td><bdi dir="ltr">${order.number}</bdi></td><td><b dir="ltr">${order.tag}</b> ${pointName(asset, point.index)}</td><td>${t(`failure.${order.failure}`)}</td><td>${t(`cmms.priority.${order.priority}`)}</td>
+        <td>${planWindow(plan)}</td><td>${t(`coating.${plan.coating}`)}</td><td>${omr(plan.cost.total)}</td></tr>`)}
+        <tr><th colspan="6">${t("report.total")}</th><td><b>${omr(proposed.reduce((sum, { plan }) => sum + plan.cost.total, 0))}</b><br>${usd(proposed.reduce((sum, { plan }) => sum + plan.cost.total, 0))}</td></tr></tbody></table>
+      <p class="report-small">${t("cmms.batchHint")} ${t("plan.note")}</p>`}
+    ${photos.length > 0 && html`<h2>${t("report.evidence")}</h2>
+      <div class="report-photos">${photos.map((photo) => html`<figure><img src="${photo.image}" alt=""><figcaption>${gradeBadge(photo.grade)} <b dir="ltr">${photoLabels(photo).tag}</b> ${photoLabels(photo).point}<br>${t(`vision.type.${photo.type}`)} • <bdi dir="ltr">${formatNumber(photo.area, 2)}%</bdi><br>${formatDate(photo.date)}${photo.sample && html` • <b>${t("vision.sampleTag")}</b>`}</figcaption></figure>`)}</div>
+      <p class="report-small">${t("vision.note")}</p>`}
     ${state.status && html`<h2>${t("report.climate")}</h2>
       <table><thead><tr><th>${t("report.region")}</th><th>${t("climate.temperature")}</th><th>${t("climate.humidity")}</th><th>${t("climate.chloride")}</th><th>${t("climate.wetness")}</th><th>${t("climate.carbon_steel")}</th><th>${t("climate.category")}</th></tr></thead>
       <tbody>${state.status.comparison.ranking_by_carbon_steel_rate.map(({ location_id: id }) => climateAt(id)).map((location) => html`<tr><td>${regionName(location.location_id)}</td><td>${measure(location.temperature_c, "°C", 1)}</td><td>${measure(location.humidity_percent, "%")}</td>
@@ -1185,6 +1525,9 @@ function assess() {
   renderTimeline();
   renderInspector();
   renderPanel();
+  const { length } = urgentSpots();
+  $("orders-button").querySelector("span").textContent = t("cmms.batchButton", { count: length });
+  $("orders-button").disabled = !length;
 }
 
 function stopPlaying() {
@@ -1233,6 +1576,8 @@ function applyLanguage() {
   renderData();
   assess();
   renderConnection();
+  photosChanged();
+  renderOrder();
 }
 
 // Storage can be blocked by browser privacy settings; the choice then lasts for this visit.
@@ -1320,7 +1665,7 @@ function bindEvents() {
     if (!event.target.closest(".region-picker")) toggleRegionMenu(false);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || $("auth-dialog").open) return;
+    if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
     if (!$("region-menu").hidden) { toggleRegionMenu(false); $("region-button").focus(); }
     else if (state.selected) closeInspector();
     else if (state.tab && compactLayout.matches) openTab(null);
@@ -1347,6 +1692,52 @@ function bindEvents() {
     aimField(id, point);
     fieldInput("thickness").focus();
   });
+
+  for (const [id, spot] of [["inspector", () => ({ assetId: state.selected.id, point: state.selected.point })], ["field-vision", () => ({ assetId: state.field.assetId, point: state.field.point })]]) {
+    onData(id, "photo-action", (action) => {
+      if (action === "sample") inspectPhoto(spot());
+      else if (action === "mask") { state.vision.mask = !state.vision.mask; photosChanged(); }
+      else {
+        photoSpot = spot();
+        $(action === "camera" ? "photo-camera" : "photo-file").click();
+      }
+    });
+    onData(id, "photo-delete", deletePhoto);
+    onData(id, "photo-open", (photoId) => {
+      const { assetId, point } = state.photos.find((photo) => photo.id === photoId);
+      state.vision.shown = photoId;
+      if (id === "inspector") {
+        state.selected.point = point;
+        renderInspector();
+      } else {
+        aimField(assetId, point);
+      }
+    });
+  }
+  for (const id of ["photo-camera", "photo-file"]) {
+    on(id, "change", (event) => {
+      const [file] = event.target.files;
+      if (file) inspectPhoto(photoSpot, file);
+      event.target.value = "";
+    });
+  }
+  on("inspector", "change", (event) => {
+    if (!event.target.matches("[data-plan-region]")) return;
+    state.planRegion = event.target.value;
+    renderInspector();
+  });
+  onData("inspector", "order", () => openOrder([{ assetId: state.selected.id, point: state.selected.point }], { regionId: state.planRegion }));
+  on("orders-button", "click", () => openOrder(urgentSpots(), { batch: true }));
+  on("order-close", "click", () => $("order-dialog").close());
+  onData("order-systems", "system", (system) => { Object.assign(state.order, { system, notice: null }); renderOrder(); });
+  onData("order-formats", "format", (format) => { Object.assign(state.order, { format, notice: null }); renderOrder(); });
+  on("order-codes", "submit", (event) => event.preventDefault());
+  on("order-codes", "input", (event) => {
+    savePreference(CODES_KEY, JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))));
+    renderOrder();
+  });
+  on("order-download", "click", downloadOrder);
+  on("order-copy", "click", copyOrder);
 
   on("field-form", "submit", (event) => { event.preventDefault(); saveReading(); });
   on("field-form", "input", (event) => {
@@ -1491,6 +1882,7 @@ updateLayout(false);
 twin?.home({ duration: 0 });
 if (new URLSearchParams(location.search).get("action") === "inspect") openTab("field");
 loadClimate().then(loadArchive);
+loadPhotos();
 startAccount();
 setInterval(() => { loadClimate(); runSync(); }, REFRESH_MS);
 watchInstall((next) => { install = next; renderConnection(); });
