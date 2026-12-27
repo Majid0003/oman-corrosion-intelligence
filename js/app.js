@@ -1,10 +1,11 @@
 // Control-room interface: state, data loading, and panel rendering.
+import { authProblem, connectCloud, forgetAccount, savedAccount, syncReadings } from "./cloud.js";
 import {
   COLORS, CsvError, MAX_CSV_CHARS, OMR_TO_USD, RISK_ASSUMPTIONS, assessAsset, bySeverity, countByStatus, financialRisk,
   readInspections, remainingLife, saltAcceleration, summarizeArchive, thermalField,
 } from "./engineering.js";
 import {
-  METHODS, assessWith, createQueue, createRecord, findProblem, oldestFirst, parseThickness, quarterOf, syncQueue, toCsv, toUpdates, today,
+  METHODS, assessWith, createQueue, createRecord, findProblem, oldestFirst, parseThickness, quarterOf, toCsv, toUpdates, today,
 } from "./field.js";
 import { AREAS, HOME_REGION, INSPECTION_DATES, REGIONS, SAMPLE_CSV, applyInspections, createAssets } from "./plant.js";
 import {
@@ -23,6 +24,9 @@ const METALS = [
   ["aluminum", "aluminum_category"],
 ];
 const LANGUAGE_KEY = "rasd-language";
+const GUEST_KEY = "rasd-guest";
+const MIN_PASSWORD = 8;
+const SYNC_RETRY_MS = 60 * 1000;
 const STALE_AFTER_MS = 13 * 60 * 60 * 1000;
 const REFRESH_MS = 30 * 60 * 1000;
 const PLAY_STEP_MS = 1400;
@@ -30,21 +34,23 @@ const DEFAULT_AMBIENT_C = 30;
 const compactLayout = matchMedia("(max-width: 820px)");
 const singlePanelLayout = matchMedia("(max-width: 1120px)");
 const $ = (id) => document.getElementById(id);
-const syncEndpoint = document.querySelector('meta[name="rasd-sync-endpoint"]').content;
 const queue = createQueue(() => localStorage);
+const cloud = connectCloud(window.supabase);
 
 const state = {
   assets: createAssets(), quarter: 3, selected: null, tab: compactLayout.matches ? null : "assets", region: HOME_REGION,
   query: "", filter: null, basemap: "dark", colorMode: "status", metric: "chloride", imports: [], notice: null,
   status: null, insights: null, dataFailed: false, archive: null, archiveFailed: false,
   // A null date means "today", so a form left open overnight does not record yesterday.
-  records: queue.all(), field: { assetId: "tank-101", point: 0, date: null, notice: null },
+  records: [], field: { assetId: "tank-101", point: 0, date: null, notice: null },
   online: null, offlineReady: "preparing",
+  // `sync` is "synced", "failed" or "setup" (see syncReadings), or null until the cloud has answered.
+  account: null, sync: null, auth: { mode: "signIn", busy: false, notice: null },
 };
 let assessments = [];
 let twin = null;
 let playTimer = null;
-let syncing = false, syncAgain = false;
+let syncing = false, syncAgain = false, syncRetry = null;
 let applyUpdate = null;
 let install = null;
 
@@ -340,18 +346,152 @@ function drawThermal(canvas, asset, point, ambient) {
 
 const unsynced = () => state.records.filter((record) => !record.syncedAt).length;
 
+/** Claims to be synced only after the cloud has answered and nothing is waiting. */
+function cloudStatus() {
+  if (state.sync === "setup") return "net.failed.setup";
+  if (state.sync === "failed" || !cloud) return "net.failed.sync";
+  return state.sync === "synced" && !unsynced() ? "net.synced" : "net.syncing";
+}
+
+function connectionStatus() {
+  if (state.online === null) return "net.checking";
+  if (!state.online) return "net.offline";
+  return state.account ? cloudStatus() : "net.guest";
+}
+
 function renderConnection() {
-  const { online, offlineReady, status } = state;
+  const { online, offlineReady, status, account } = state;
+  const connection = connectionStatus();
   $("netbar").classList.toggle("is-online", online === true);
   $("netbar").classList.toggle("is-offline", online === false);
-  $("net-status").textContent = t(online === null ? "net.checking" : online ? "net.online" : "net.offline");
+  $("netbar").classList.toggle("is-failed", connection.startsWith("net.failed"));
+  $("net-status").textContent = t(connection);
   const count = unsynced();
   $("net-detail").textContent = [
-    count && t(syncEndpoint ? "net.waiting" : "net.localOnly", { count }),
+    count && t(account ? "net.waiting" : "net.localOnly", { count }),
     online === false ? status && t("net.dataFrom", { time: formatDateTime(status.generated_at) }) : t(`net.${offlineReady}`),
   ].filter(Boolean).join(" • ");
   $("update-button").hidden = !applyUpdate;
   $("install-button").hidden = !install;
+  $("account-label").textContent = account?.email ?? t("auth.signIn");
+  $("account-button").setAttribute("aria-label", account ? `${t("auth.account")}: ${account.email}` : t("auth.signIn"));
+  $("account-button").classList.toggle("is-signed-in", Boolean(account));
+  renderAuth();
+}
+
+// ---------------------------------------------------------------- Account
+
+const authInput = (name) => $("auth-form").elements[name];
+
+function renderAuth() {
+  const { account, auth: { mode, busy, notice } } = state;
+  const guestReadings = account ? 0 : unsynced();
+  $("auth-title").textContent = t("auth.title");
+  $("auth-intro").textContent = t("auth.intro");
+  $("auth-form").hidden = Boolean(account);
+  $("auth-account").hidden = !account;
+  for (const button of $("auth-modes").children) button.setAttribute("aria-pressed", String(button.dataset.authMode === mode));
+  authInput("password").autocomplete = mode === "signIn" ? "current-password" : "new-password";
+  $("auth-claim").textContent = guestReadings ? t("auth.claim", { count: guestReadings }) : "";
+  $("auth-notice").textContent = notice ? t(notice.key, notice.params) : "";
+  $("auth-notice").classList.toggle("is-error", Boolean(notice?.error));
+  $("auth-submit").textContent = t(busy ? "auth.busy" : `auth.${mode}`);
+  $("auth-submit").disabled = busy;
+  if (account) {
+    show($("auth-facts"), html`
+      <div><dt>${t("auth.email")}</dt><dd><bdi dir="ltr">${account.email}</bdi></dd></div>
+      <div><dt>${t("auth.cloud")}</dt><dd>${t(connectionStatus())}</dd></div>
+      <div><dt>${t("auth.waiting")}</dt><dd>${unsynced()}</dd></div>`);
+  }
+}
+
+function openAuth(notice = null) {
+  state.auth.notice = notice;
+  renderAuth();
+  if (!$("auth-dialog").open) $("auth-dialog").showModal();
+}
+
+function rememberGuest() {
+  if (!state.account) savePreference(GUEST_KEY, "1");
+}
+
+/** The dialog's own "close" event comes later, and a page reloaded before it would ask again. */
+function closeAuth() {
+  rememberGuest();
+  $("auth-dialog").close();
+}
+
+/** Follows the saved session. Each account sees only its own readings, and the guest's readings pass to it. */
+function adoptAccount() {
+  const next = savedAccount(() => localStorage);
+  if (next?.id === state.account?.id) return;
+  if (state.account) {
+    // Nothing from the previous account stays on the screen.
+    state.imports = [];
+    state.notice = null;
+    state.selected = null;
+    fieldInput("thickness").value = "";
+  }
+  state.field.notice = null;
+  state.account = next;
+  state.sync = null;
+  if (next) {
+    try { queue.claim(next.id); } catch (error) { console.error("The guest readings could not be moved to the account.", error); }
+    $("auth-dialog").close();
+  }
+  refreshRecords();
+  renderSelection();
+  updateLayout();
+  runSync();
+}
+
+async function submitAuth() {
+  const { mode } = state.auth;
+  const email = authInput("email").value.trim(), password = authInput("password").value;
+  const fail = (key) => { state.auth.notice = { key, error: true }; };
+  if (state.auth.busy) return;
+  if (!email || !authInput("email").validity.valid || !password) fail("auth.error.empty");
+  else if (mode === "signUp" && password.length < MIN_PASSWORD) fail("auth.error.short");
+  else if (!cloud) fail("auth.error.network");
+  else {
+    state.auth.busy = true;
+    state.auth.notice = null;
+    renderAuth();
+    const { data, error } = mode === "signIn"
+      ? await cloud.auth.signInWithPassword({ email, password })
+      : await cloud.auth.signUp({ email, password, options: { emailRedirectTo: new URL("./", location.href).href } });
+    state.auth.busy = false;
+    if (error) {
+      console.error(error);
+      fail(authProblem(error));
+    } else {
+      authInput("password").value = "";
+      if (!data.session) state.auth = { mode: "signIn", busy: false, notice: { key: "auth.checkEmail", params: { email } } };
+      adoptAccount();
+    }
+  }
+  renderAuth();
+}
+
+async function signOut() {
+  const count = unsynced();
+  if (count && !window.confirm(t("auth.confirmSignOut", { count }))) return;
+  $("auth-dialog").close();
+  // "local" leaves the account's other devices signed in. Without a connection only this device can forget the session.
+  if (cloud && state.online) await cloud.auth.signOut({ scope: "local" });
+  forgetAccount(() => localStorage);
+  adoptAccount();
+}
+
+async function startAccount() {
+  if (!cloud) return;
+  cloud.auth.onAuthStateChange(() => { setTimeout(adoptAccount); });
+  const { error } = await cloud.auth.initialize();
+  // The code stays in the address when an email link is opened in a different browser from the one that asked for it.
+  const linkFailed = Boolean(error) || new URLSearchParams(location.search).has("code");
+  if (linkFailed) history.replaceState(null, "", location.pathname);
+  adoptAccount();
+  if (!state.account && (linkFailed || !readPreference(GUEST_KEY))) openAuth(linkFailed ? { key: "auth.linkFailed", error: true } : null);
 }
 
 // ---------------------------------------------------------------- Field inspection
@@ -424,14 +564,14 @@ function renderFieldQueue() {
       const label = { tag: asset?.tag ?? record.assetId, point: asset ? pointName(asset, record.point) : record.point + 1 };
       return html`<li><div><span><b dir="ltr">${label.tag}</b> • ${label.point} • ${measure(thickness, "mm", 1)}</span>
           <small>${formatDate(date)} • <bdi>${method}</bdi>${cui && " • CUI"}</small></div>
-        <span class="queue-state ${record.syncedAt ? "is-synced" : ""}">${t(record.syncedAt ? "field.synced" : syncEndpoint ? "field.waiting" : "field.local")}</span>
+        <span class="queue-state ${record.syncedAt ? "is-synced" : ""}">${t(record.syncedAt ? "field.synced" : state.account ? "field.waiting" : "field.local")}</span>
         <button class="icon-button" type="button" data-delete="${record.id}" aria-label="${t("field.delete", label)}">${icon("trash")}</button></li>`;
     })}</ul>
     <div class="button-row">
       <button class="button" type="button" data-queue="export" data-key="export">${icon("download")}${t("field.export")}</button>
-      ${syncEndpoint && html`<button class="button" type="button" data-queue="sync" data-key="sync">${icon("sync")}${t("field.sync")}</button>`}
+      ${state.account && html`<button class="button" type="button" data-queue="sync" data-key="sync">${icon("sync")}${t("field.sync")}</button>`}
     </div>` : html`<p class="hint">${t("field.empty")}</p>`}
-    <p class="hint">${t(syncEndpoint ? "field.autoSync" : "field.noServer")}</p>`);
+    <p class="hint">${t(state.account ? "field.autoSync" : "field.guest")}</p>`);
 }
 
 function renderField() {
@@ -458,8 +598,10 @@ function rebuildAssets() {
   keepMoisture();
 }
 
+const accountRecords = () => queue.of(state.account?.id ?? null);
+
 function refreshRecords() {
-  state.records = queue.all();
+  state.records = accountRecords();
   rebuildAssets();
   assess();
   renderConnection();
@@ -475,7 +617,7 @@ function saveReading() {
     fieldInput(problem.key === "field.badDate" ? "date" : "thickness").focus();
     return;
   }
-  const record = createRecord(input);
+  const record = createRecord(input, { ownerId: state.account?.id, offline: state.online === false });
   try {
     queue.add(record);
   } catch (error) {
@@ -489,7 +631,7 @@ function saveReading() {
   fieldInput("thickness").value = "";
   stopPlaying();
   state.quarter = quarterOf(input.date);
-  state.records = queue.all();
+  state.records = accountRecords();
   rebuildAssets();
   const governs = recordedReading(input).date === input.date;
   state.field.notice = { key: governs ? "field.saved" : "field.savedOlder", params: { tag: asset.tag, value: input.thickness }, at: [asset, input.point] };
@@ -503,7 +645,7 @@ function saveReading() {
 function deleteReading(id) {
   const record = state.records.find((item) => item.id === id);
   const asset = state.assets.find((item) => item.id === record.assetId);
-  if (!window.confirm(t("field.confirmDelete", { tag: asset?.tag ?? record.assetId, point: asset ? pointName(asset, record.point) : record.point + 1 }))) return;
+  if (!window.confirm(t(record.syncedAt ? "field.confirmDeleteSynced" : "field.confirmDelete", { tag: asset?.tag ?? record.assetId, point: asset ? pointName(asset, record.point) : record.point + 1 }))) return;
   queue.remove(id);
   state.field.notice = null;
   refreshRecords();
@@ -519,19 +661,20 @@ function exportReadings() {
 }
 
 async function runSync() {
-  if (!syncEndpoint || !state.online || !unsynced()) return;
+  clearTimeout(syncRetry);
+  if (!cloud || !state.account || !state.online) return;
   if (syncing) { syncAgain = true; return; }
+  const { id } = state.account;
   syncing = true;
   syncAgain = false;
-  try {
-    await syncQueue({ queue, assets: state.assets, endpoint: syncEndpoint });
-  } finally {
-    syncing = false;
-    state.records = queue.all();
-    renderConnection();
-    if (shownTab() === "field") renderFieldQueue();
-  }
+  const result = await syncReadings({ client: cloud, queue, assets: state.assets, ownerId: id });
+  syncing = false;
+  if (state.account?.id === id) state.sync = result;
+  state.records = accountRecords();
+  renderConnection();
+  if (shownTab() === "field") renderFieldQueue();
   if (syncAgain) runSync();
+  else if (result !== "synced") syncRetry = setTimeout(runSync, SYNC_RETRY_MS);
 }
 
 // ---------------------------------------------------------------- Climate
@@ -917,14 +1060,17 @@ function applyLanguage() {
   renderConnection();
 }
 
-function storedLanguage() {
-  try { return localStorage.getItem(LANGUAGE_KEY); } catch { return null; }
+// Storage can be blocked by browser privacy settings; the choice then lasts for this visit.
+function readPreference(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function savePreference(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* not persisted */ }
 }
 
 function switchLanguage() {
   setLanguage(getLanguage() === "ar" ? "en" : "ar");
-  // Storage can be blocked by browser privacy settings; the switch still works for this visit.
-  try { localStorage.setItem(LANGUAGE_KEY, getLanguage()); } catch { /* not persisted */ }
+  savePreference(LANGUAGE_KEY, getLanguage());
   applyLanguage();
   updateLayout();
 }
@@ -999,7 +1145,7 @@ function bindEvents() {
     if (!event.target.closest(".region-picker")) toggleRegionMenu(false);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || $("auth-dialog").open) return;
     if (!$("region-menu").hidden) { toggleRegionMenu(false); $("region-button").focus(); }
     else if (state.selected) closeInspector();
     else if (state.tab && compactLayout.matches) openTab(null);
@@ -1050,6 +1196,15 @@ function bindEvents() {
   window.addEventListener("storage", (event) => { if (event.key === queue.key) refreshRecords(); });
   on("update-button", "click", () => applyUpdate());
   on("install-button", "click", () => install());
+
+  on("account-button", "click", () => openAuth());
+  on("auth-close", "click", closeAuth);
+  on("auth-guest", "click", closeAuth);
+  // Escape closes the dialog without a click.
+  on("auth-dialog", "close", rememberGuest);
+  on("auth-form", "submit", (event) => { event.preventDefault(); submitAuth(); });
+  onData("auth-modes", "auth-mode", (mode) => { state.auth.mode = mode; state.auth.notice = null; renderAuth(); });
+  on("sign-out", "click", signOut);
 
   onData("climate", "open-region", (id) => {
     if (state.region === id) { state.region = null; renderClimate(); renderRegionMenu(); } else goToRegion(id);
@@ -1112,7 +1267,9 @@ function showTooltip(hit) {
   tooltip.style.transform = `translate(${Math.min(hit.x + 16, window.innerWidth - tooltip.offsetWidth - 12)}px, ${Math.min(hit.y + 16, window.innerHeight - tooltip.offsetHeight - 12)}px)`;
 }
 
-setLanguage(storedLanguage() ?? "ar");
+setLanguage(readPreference(LANGUAGE_KEY) ?? "ar");
+state.account = savedAccount(() => localStorage);
+state.records = accountRecords();
 rebuildAssets();
 twin = createTwin({
   container: $("map"), overlay: $("map-overlay"), attribution: $("map-attribution"), assets: state.assets,
@@ -1125,11 +1282,13 @@ updateLayout(false);
 twin?.home({ duration: 0 });
 if (new URLSearchParams(location.search).get("action") === "inspect") openTab("field");
 loadClimate().then(loadArchive);
+startAccount();
 setInterval(() => { loadClimate(); runSync(); }, REFRESH_MS);
 watchInstall((next) => { install = next; renderConnection(); });
 watchConnection((online) => {
   const returned = online && state.online === false;
   state.online = online;
+  state.sync = null;
   renderConnection();
   if (returned) loadClimate();
   runSync();

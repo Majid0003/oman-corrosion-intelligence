@@ -4,8 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#071019">
-  <!-- Address that receives field readings (see README). Empty: readings stay on the device. This file is public, so no keys here. -->
-  <meta name="rasd-sync-endpoint" content="">
   <meta name="description" content="غرفة تحكم وتوأم رقمي ثلاثي الأبعاد لإدارة سلامة الأصول ومراقبة التآكل في المناطق الصناعية العُمانية">
   <title>رِصد | ذكاء التآكل</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230d2a33'/%3E%3Cpath d='M8 10h16M8 16h16M8 22h16' stroke='%2364dcc4' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M18 16h6' stroke='%23e39a66' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -16,6 +14,7 @@
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css" integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
   <link rel="stylesheet" href="./css/style.css">
   <script defer src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js" integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
+  <script defer src="https://unpkg.com/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
   <script type="module" src="./js/app.js"></script>
 </head>
 <body>
@@ -41,6 +40,7 @@
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M4 16v4h16v-4"/></symbol>
     <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.500-3.500L3 10M3 5v5h5M4 13a8 8 0 0 0 14.500 3.500L21 14M21 19v-5h-5"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.500 20.500c1-4 4-6 7.500-6s6.500 2 7.500 6"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.500M12 17.500v.1"/></symbol>
   </svg>
 
@@ -49,6 +49,7 @@
     <span class="net-detail" id="net-detail"></span>
     <button id="update-button" type="button" hidden><svg class="icon icon-small" aria-hidden="true"><use href="#i-sync"/></svg><span data-i18n="net.update"></span></button>
     <button id="install-button" type="button" hidden><svg class="icon icon-small" aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="net.install"></span></button>
+    <button class="account-button" id="account-button" type="button" aria-haspopup="dialog"><svg class="icon icon-small" aria-hidden="true"><use href="#i-account"/></svg><span id="account-label" dir="auto"></span></button>
   </div>
 
   <div class="app" id="app">
@@ -175,6 +176,30 @@
       <div id="map-attribution"></div>
     </div>
   </div>
+
+  <dialog class="auth glass" id="auth-dialog" aria-labelledby="auth-title">
+    <div class="panel-head">
+      <div><h2 id="auth-title"></h2><p id="auth-intro"></p></div>
+      <button class="icon-button" id="auth-close" type="button" data-i18n-label="close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <form class="auth-body" id="auth-form" novalidate>
+      <div class="segmented" id="auth-modes" role="group" data-i18n-label="auth.mode">
+        <button type="button" data-auth-mode="signIn" data-i18n="auth.signIn"></button>
+        <button type="button" data-auth-mode="signUp" data-i18n="auth.signUp"></button>
+      </div>
+      <label class="field"><span data-i18n="auth.email"></span><input name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" required></label>
+      <label class="field"><span data-i18n="auth.password"></span><input name="password" type="password" dir="ltr" required></label>
+      <p class="hint" id="auth-claim"></p>
+      <p class="notice" id="auth-notice" role="status"></p>
+      <button class="button button-primary" id="auth-submit" type="submit"></button>
+      <button class="button" id="auth-guest" type="button" data-i18n="auth.guest"></button>
+      <p class="hint" data-i18n="auth.guestHint"></p>
+    </form>
+    <div class="auth-body" id="auth-account">
+      <dl class="facts" id="auth-facts"></dl>
+      <button class="button" id="sign-out" type="button" data-i18n="auth.signOut"></button>
+    </div>
+  </dialog>
 
   <article class="report" id="report"></article>
 </body>

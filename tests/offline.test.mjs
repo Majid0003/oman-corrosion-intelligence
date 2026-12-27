@@ -4,9 +4,10 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { syncReadings } from "../js/cloud.js";
 import { assessAsset, readInspections } from "../js/engineering.js";
 import {
-  assessWith, createQueue, createRecord, findProblem, oldestFirst, parseThickness, quarterOf, syncQueue, toCsv, toUpdates,
+  assessWith, createQueue, createRecord, findProblem, oldestFirst, parseThickness, quarterOf, toCsv, toUpdates,
 } from "../js/field.js";
 import { INSPECTION_DATES, applyInspections, createAssets } from "../js/plant.js";
 
@@ -118,23 +119,79 @@ test("the exported CSV can be imported on another device", () => {
   assert.deepEqual(updates, toUpdates(queue.all(), assets).map(({ at, ...update }) => update));
 });
 
-test("only readings acknowledged by the server count as synced", async (context) => {
+test("a correction keeps the reading's id and waits to be uploaded again", () => {
   const queue = memoryQueue();
-  for (const point of [0, 1, 2]) queue.add(createRecord(reading({ point })));
-  const [accepted, loginPage, refused] = queue.all();
-  const sent = [];
+  queue.add({ ...createRecord(reading({ thickness: 19 })), createdAt: 1 });
+  const [first] = queue.all();
+  queue.markSynced(first);
+  queue.add({ ...createRecord(reading({ thickness: 18 })), createdAt: 2 });
+  const [corrected] = queue.all();
+  assert.equal(corrected.id, first.id);
+  // The upload of the first version may finish after the correction was saved.
+  queue.markSynced(first);
+  assert.equal(queue.all()[0].syncedAt, null);
+  queue.markSynced(corrected);
+  assert.ok(queue.all()[0].syncedAt);
+});
+
+test("an account takes over the guest's readings and never those of another account", () => {
+  const queue = memoryQueue();
+  queue.add(createRecord(reading({ thickness: 19 }), { ownerId: "a" }));
+  queue.add(createRecord(reading({ thickness: 20 })));
+  const { ownerId, offline, ...legacy } = createRecord(reading({ point: 1 }));
+  queue.add({ ...legacy, id: "mbx1k2-00ff00ff00ff00ff" });
+  queue.claim("b");
+  assert.deepEqual(queue.of("a").map((record) => record.reading.thickness), [19]);
+  assert.equal(queue.of("b").length, 2);
+  assert.equal(queue.of(null).length, 0);
+  for (const { id } of queue.of("b")) assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
+/** A stand-in for the Supabase client: `respond` answers each inspection, and other tables behave like the database. */
+function fakeCloud(respond) {
+  const inspections = [];
+  const from = (table) => {
+    let result = { data: [{ id: "facility", code: "TK-101" }], error: null, status: 200 };
+    const query = {
+      upsert(row) {
+        if (table === "inspections") { inspections.push(row); result = respond(row); }
+        return query;
+      },
+      single() {
+        if (Array.isArray(result.data)) result = { ...result, data: result.data[0] };
+        return query;
+      },
+      then: (resolve) => resolve(result),
+    };
+    for (const name of ["select", "limit", "eq", "in"]) query[name] = () => query;
+    return query;
+  };
+  return { client: { from }, inspections };
+}
+
+test("only the account's readings that the cloud confirms count as synced", async (context) => {
   context.mock.method(console, "error", () => {});
-  context.mock.method(globalThis, "fetch", async (_, { body }) => {
-    const record = JSON.parse(body);
-    sent.push(record);
-    if (record.id === accepted.id) return Response.json({ id: record.id });
-    return record.id === loginPage.id ? new Response("<html>Sign in</html>") : new Response("", { status: 500 });
+  const queue = memoryQueue();
+  for (const point of [0, 1, 2]) queue.add(createRecord(reading({ point }), { ownerId: "a", offline: point === 0 }));
+  queue.add(createRecord(reading(), { ownerId: "b" }));
+  const [refused, unconfirmed, accepted] = queue.of("a");
+  const { client, inspections } = fakeCloud(({ id }) => {
+    if (id === refused.id) return { data: null, error: { message: "check", code: "23514" }, status: 400 };
+    return { data: { id: id === unconfirmed.id ? "other" : id }, error: null, status: 201 };
   });
-  const options = { queue, assets: createAssets(), endpoint: "https://example.test/inspections" };
-  await syncQueue(options);
-  assert.deepEqual(queue.all().filter((record) => !record.syncedAt).map((record) => record.id), [loginPage.id, refused.id]);
-  assert.equal(sent[0].asset_id, "TK-101");
-  assert.equal(sent[0].course, 1);
-  await syncQueue(options);
-  assert.equal(sent.length, 5);
+  const options = { client, queue, assets: createAssets(), ownerId: "a" };
+  // The unconfirmed answer stops the run, so nothing after it is assumed to have arrived.
+  assert.equal(await syncReadings(options), "failed");
+  assert.deepEqual(queue.all().filter((record) => record.syncedAt), []);
+  assert.deepEqual(inspections[0], {
+    id: refused.id, owner_id: "a", facility_id: "facility", asset_id: "facility", course_number: 1, measured_thickness: 20,
+    inspection_type: "UT", has_cui: false, inspected_at: "2026-11-20", synced_from_offline: true,
+  });
+
+  queue.remove(unconfirmed.id);
+  assert.equal(await syncReadings(options), "failed");
+  assert.deepEqual(queue.all().filter((record) => record.syncedAt).map(({ id }) => id), [accepted.id]);
+  queue.remove(refused.id);
+  assert.equal(await syncReadings(options), "synced");
+  assert.ok(inspections.every((row) => row.owner_id === "a"));
 });
