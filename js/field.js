@@ -1,9 +1,8 @@
-// Field readings: validation, the queue kept on the device, CSV export, and delivery to a sync server. No DOM.
+// Field readings: validation, the queue kept on the device, and CSV export. No DOM.
 import { assessAsset, isCalendarDate, maximumThickness } from "./engineering.js";
 import { INSPECTION_DATES } from "./plant.js";
 
 const STORAGE_KEY = "rasd-field-readings";
-const SYNC_TIMEOUT_MS = 15 * 1000;
 const CAMPAIGN_YEAR = INSPECTION_DATES[0].slice(0, 4);
 export const METHODS = ["UT", "UT scan", "PAUT", "IR + UT"];
 
@@ -28,12 +27,20 @@ export function findProblem({ point, thickness, date }, asset, now = today()) {
   return null;
 }
 
-export function createRecord({ assetId, point, thickness, method, date, cui }) {
-  // crypto.randomUUID is missing on plain HTTP, where the form still has to work.
-  const random = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  const createdAt = Date.now();
-  return { id: `${createdAt.toString(36)}-${random}`, assetId, point, reading: { thickness, date, method, cui }, createdAt, syncedAt: null };
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** A version 4 UUID. crypto.randomUUID is missing on plain HTTP, where the form still has to work. */
+function createId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
 }
+
+/** `ownerId` is the account the reading belongs to, or null for a guest. */
+export const createRecord = ({ assetId, point, thickness, method, date, cui }, { ownerId = null, offline = false } = {}) => (
+  { id: createId(), ownerId, offline, assetId, point, reading: { thickness, date, method, cui }, createdAt: Date.now(), syncedAt: null });
 
 /** The assessment after saving this reading; the asset itself is not changed. A newer reading on record still governs. */
 export function assessWith(asset, { point, thickness, date, method, cui }) {
@@ -44,7 +51,15 @@ export function assessWith(asset, { point, thickness, date, method, cui }) {
   return assessAsset({ ...asset, points }, quarter).points[point];
 }
 
-const sameMeasurement = (a, b) => a.assetId === b.assetId && a.point === b.point && a.reading.date === b.reading.date;
+const ownerOf = (record) => record.ownerId ?? null;
+const sameMeasurement = (a, b) =>
+  ownerOf(a) === ownerOf(b) && a.assetId === b.assetId && a.point === b.point && a.reading.date === b.reading.date;
+
+/** A second reading of the same spot and day corrects the first and keeps its id, so the cloud row is corrected too. */
+function put(records, record) {
+  const corrected = records.find((item) => sameMeasurement(item, record));
+  return [...records.filter((item) => item !== corrected), corrected ? { ...record, id: corrected.id } : record];
+}
 
 /** Queue in `localStorage`. Every call reads storage again, so two open tabs do not overwrite each other. */
 export function createQueue(getStorage) {
@@ -60,20 +75,30 @@ export function createQueue(getStorage) {
     }
   };
   const write = (records) => getStorage().setItem(STORAGE_KEY, JSON.stringify(records));
+  // A correction keeps the id, so the time tells the two versions apart.
+  const isVersion = (record) => (item) => item.id === record.id && item.createdAt === record.createdAt;
   return {
     key: STORAGE_KEY,
     all,
-    /** Throws when the device refuses to store it. A second reading of the same spot and day corrects the first. */
-    add(record) {
-      const others = all().filter((item) => !sameMeasurement(item, record));
-      write([...others, record]);
+    /** The readings of one account, or of the guest when `ownerId` is null. */
+    of: (ownerId) => all().filter((item) => ownerOf(item) === ownerId),
+    has: (record) => all().some(isVersion(record)),
+    /** Throws when the device refuses to store it. */
+    add: (record) => write(put(all(), record)),
+    /** Gives the guest's readings to an account. Ids from before the cloud link are replaced, because the cloud needs UUIDs. */
+    claim(ownerId) {
+      const records = all();
+      const guest = records.filter((item) => ownerOf(item) === null);
+      if (!guest.length) return;
+      write(guest.reduce((kept, item) => put(kept, { ...item, ownerId, id: UUID.test(item.id) ? item.id : createId() }),
+        records.filter((item) => ownerOf(item) !== null)));
     },
     remove: (id) => write(all().filter((item) => item.id !== id)),
-    markSynced: (id) => write(all().map((item) => (item.id === id ? { ...item, syncedAt: Date.now() } : item))),
+    markSynced: (record) => write(all().map((item) => (isVersion(record)(item) ? { ...item, syncedAt: Date.now() } : item))),
   };
 }
 
-const findAsset = (assets, record) => assets.find((asset) => asset.id === record.assetId && asset.points[record.point]);
+export const findAsset = (assets, record) => assets.find((asset) => asset.id === record.assetId && asset.points[record.point]);
 
 /** Queue records as updates for `applyInspections`. Records of assets that no longer exist stay stored but are skipped. */
 export const toUpdates = (records, assets) => records.filter((record) => findAsset(assets, record)).map((record) => (
@@ -95,28 +120,4 @@ export function toCsv(records, assets) {
     return asset ? [toRow(record, asset)] : [];
   });
   return `${[Object.keys(rows[0] ?? {}), ...rows.map(Object.values)].map((cells) => cells.join(",")).join("\n")}\n`;
-}
-
-/**
- * Sends each waiting record in its own POST. A record counts as delivered only when the server repeats its `id`,
- * so a Wi-Fi login page that answers 200 cannot make a reading look delivered.
- */
-export async function syncQueue({ queue, assets, endpoint }) {
-  for (const record of queue.all().filter((item) => !item.syncedAt)) {
-    const asset = findAsset(assets, record);
-    if (!asset) continue;
-    let response;
-    try {
-      response = await fetch(endpoint, {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(SYNC_TIMEOUT_MS),
-        body: JSON.stringify({ id: record.id, recorded_at: new Date(record.createdAt).toISOString(), ...toRow(record, asset) }),
-      });
-    } catch (error) {
-      console.error("The sync server could not be reached.", error);
-      return;
-    }
-    const receipt = response.ok ? await response.json().catch(() => null) : null;
-    if (receipt?.id === record.id) queue.markSynced(record.id);
-    else console.error(`The sync server did not accept reading ${record.id} (HTTP ${response.status}).`);
-  }
 }
