@@ -1,5 +1,6 @@
 // MapLibre digital twin: base maps, plant geometry, labels, and camera. Uses the global `maplibregl` from the CDN.
 import { COLORS } from "./engineering.js";
+import { pipeLine, turn } from "./mission.js";
 import { BUILDINGS, BUNDS, HOME_REGION, PLANT_PAD, REGIONS, toLngLat } from "./plant.js";
 
 const PITCH = 60;
@@ -17,6 +18,9 @@ const PIPE_EXAGGERATION = 2.6;
 const PULSE_MS = 7000;
 const PULSE_FRAME_MS = 33;
 const RADAR_COLOR = "#7df0dc";
+const ROUTE_COLOR = "#38bdf8", CARRY_COLOR = "#dbeafe";
+/** Length of one drawn piece of the robot's helix around a shell, in metres. */
+const ROUTE_STEP = 1.5;
 const CLICKABLE = ["pipes-3d", "shell-courses-3d", "cui-patches-3d", "photo-plates-3d"];
 
 const SKY = {
@@ -247,6 +251,35 @@ function radarFeatures(asset, index, color, time) {
   return collection([...rings, sweep, solid([strip(asset.path[index], asset.path[index + 1], width + 1 + swell)], asset.elevation - 0.6, asset.elevation - 0.2)]);
 }
 
+/** The robot's route: a band on the shell or along the pipe, and dashes on the ground where it is carried. */
+function routeFeatures(plan) {
+  const features = [];
+  const solid = (ring, base, height, color = ROUTE_COLOR) => features.push(polygon([ring], { base, height, color }));
+  for (const { type, asset, from, to } of plan?.segments ?? []) {
+    if (type === "carry") {
+      const length = Math.hypot(to.x - from.x, to.y - from.y);
+      const at = (metres) => [from.x + ((to.x - from.x) * metres) / length, from.y + ((to.y - from.y) * metres) / length];
+      for (let metres = 0; metres + 2 < length; metres += 4) solid(strip(at(metres), at(metres + 2), 0.9), 0.55, 0.85, CARRY_COLOR);
+    } else if (asset.kind === "tank") {
+      const radius = asset.diameter / 2, turned = turn(from.azimuth, to.azimuth);
+      const arc = (Math.abs(turned) * Math.PI * radius) / 180;
+      // Straight climbs stay one piece; a helix is cut into short level ones.
+      const steps = arc < 0.1 ? 1 : Math.ceil(arc / ROUTE_STEP);
+      const halfWidth = Math.max(Math.abs(turned) / steps / 2, (0.4 / radius) * (180 / Math.PI));
+      for (let step = 0; step < steps; step += 1) {
+        const heights = [step, step + 1].map((i) => from.z + ((to.z - from.z) * i) / steps);
+        solid(sector(asset.at, radius + 0.15, radius + 0.75, from.azimuth + (turned * (step + 0.5)) / steps, halfWidth), Math.max(0, Math.min(...heights) - 0.3), Math.max(...heights) + 0.3);
+      }
+    } else {
+      const top = asset.elevation + pipeWidth(asset), line = pipeLine(asset, from, to);
+      line.slice(1).forEach((end, i) => {
+        if (Math.hypot(end[0] - line[i][0], end[1] - line[i][1]) > 0.01) solid(strip(line[i], end, 0.9), top + 0.05, top + 0.5);
+      });
+    }
+  }
+  return collection(features);
+}
+
 /** Creates the twin, or returns null when MapLibre or WebGL is unavailable. */
 export function createTwin({ container, overlay, attribution, assets, onSelect, onRegion, onHover }) {
   if (typeof maplibregl === "undefined") return null;
@@ -265,7 +298,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
   attribution.append(new maplibregl.AttributionControl({ compact: false }).onAdd(map));
 
   let assessments = [], colorMode = "status", selected = null, padding = { top: 0, right: 0, bottom: 0, left: 0 };
-  let tags = [], hotspots = [], photos = [], photoTags = [], flight = null, pulseFrame = null;
+  let tags = [], hotspots = [], photos = [], photoTags = [], stops = [], mission = null, matrix = null, flight = null, pulseFrame = null;
   const markers = new Map();
 
   const addExtrusion = (id, source, paint = {}) => map.addLayer({
@@ -279,7 +312,10 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
   // A custom layer is the only way to read the exact camera matrix, which places HTML labels at an altitude.
   const labelLayer = {
     id: "label-projection", type: "custom", renderingMode: "3d",
-    render: (_, { defaultProjectionData }) => placeLabels(defaultProjectionData.mainMatrix),
+    render: (_, { defaultProjectionData }) => {
+      matrix = defaultProjectionData.mainMatrix;
+      placeLabels();
+    },
   };
 
   function drawPlant() {
@@ -290,6 +326,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
     map.addSource("pipes", { type: "geojson", data: data.pipes });
     map.addSource("patches", { type: "geojson", data: data.patches });
     map.addSource("photos", { type: "geojson", data: collection(photoFeatures(photos, assets)) });
+    map.addSource("route", { type: "geojson", data: routeFeatures(mission) });
     map.addSource("radar", { type: "geojson", data: collection([]) });
     map.addSource("selection", { type: "geojson", data: selectionFeatures(selected) });
 
@@ -300,6 +337,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
     addExtrusion("shell-courses-3d", "courses");
     addExtrusion("cui-patches-3d", "patches");
     addExtrusion("photo-plates-3d", "photos");
+    addExtrusion("route-3d", "route");
     addExtrusion("radar-3d", "radar", { "fill-extrusion-opacity": 0.72 });
     map.addLayer(labelLayer);
   }
@@ -345,8 +383,11 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
       node.classList.toggle("is-selected", asset === selected);
       return { node, ...labelAnchor(asset) };
     });
-    hotspots = assessments.flatMap(({ asset, points }) => points.filter((point) => point.reading.cui).map((point) => (
-      { node: element("map-cui", "CUI", asset, point.index), ...cuiAnchor(asset, point.index) })));
+    // `reaches` is set by the what-if simulator on walls that get to T-min before the job.
+    hotspots = assessments.flatMap(({ asset, points }) => points.flatMap((point) => [
+      point.reading.cui && { node: element("map-cui", "CUI", asset, point.index), ...cuiAnchor(asset, point.index) },
+      Number.isFinite(point.reaches) && { node: element("map-cui is-breach", "≤ T-min", asset, point.index), ...photoAnchor(asset, point.index) },
+    ].filter(Boolean)));
     photoTags = photos.map(({ assetId, point, color, grade, thumb, title }) => {
       const asset = assets.find((item) => item.id === assetId);
       const node = element("map-photo", `Ri ${grade}`, asset, point);
@@ -355,20 +396,58 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
       node.style.setProperty("--photo", `url("${thumb}")`);
       return { node, minZoom: PHOTO_MIN_ZOOM, ...photoAnchor(asset, point) };
     });
-    overlay.replaceChildren(...[...tags, ...hotspots, ...photoTags].map(({ node }) => node));
+    stops = (mission?.stops ?? []).map(({ waypoint, asset }, order) => {
+      const node = document.createElement("span");
+      node.className = "map-stop";
+      node.textContent = String(order + 1);
+      const altitude = asset.kind === "tank" ? waypoint.z : asset.elevation + pipeWidth(asset);
+      return { node, at: [waypoint.x, waypoint.y], altitude, behind: asset.kind === "tank" ? asset.at : null };
+    });
+    overlay.replaceChildren(...[...tags, ...hotspots, ...photoTags, ...stops].map(({ node }) => node));
     map.triggerRepaint();
   }
 
-  function placeLabels(matrix) {
+  /** Screen position of a plant point at an altitude. `depth` grows with the distance from the camera and is negative behind it. */
+  function project(at, altitude) {
+    const { clientWidth: width, clientHeight: height } = map.getCanvas();
+    const { x, y, z } = maplibregl.MercatorCoordinate.fromLngLat(toLngLat(at), altitude);
+    const clip = (row) => matrix[row] * x + matrix[row + 4] * y + matrix[row + 8] * z + matrix[row + 12];
+    const depth = clip(3);
+    return { left: (clip(0) / depth + 1) * 0.5 * width, top: (1 - clip(1) / depth) * 0.5 * height, depth };
+  }
+
+  /** Where on the clicked course or leg the click fell: the drawn spot nearest to it on the side facing the camera. */
+  function spotAt({ assetId, point }, { x, y }) {
+    if (!matrix) return undefined;
+    const asset = assets.find(({ id }) => id === assetId);
+    const candidates = [];
+    if (asset.kind === "tank") {
+      for (let step = 0; step <= 8; step += 1) {
+        const height = (point + step / 8) * asset.courseHeight, centre = project(asset.at, height).depth;
+        for (let azimuth = 0; azimuth < 360; azimuth += 1) {
+          const { left, top, depth } = project(onCircle(asset.at, asset.diameter / 2, azimuth), height);
+          if (depth < centre) candidates.push({ spot: { azimuth, height }, distance: Math.hypot(left - x, top - y) });
+        }
+      }
+    } else {
+      const [start, end] = [asset.path[point], asset.path[point + 1]];
+      for (let step = 0; step <= 200; step += 1) {
+        const share = step / 200;
+        const { left, top } = project([0, 1].map((axis) => start[axis] + (end[axis] - start[axis]) * share), asset.elevation + pipeWidth(asset) / 2);
+        candidates.push({ spot: { share }, distance: Math.hypot(left - x, top - y) });
+      }
+    }
+    return candidates.reduce((nearest, item) => (item.distance < nearest.distance ? item : nearest)).spot;
+  }
+
+  function placeLabels() {
     const { clientWidth: width, clientHeight: height } = map.getCanvas();
     const zoom = map.getZoom();
-    for (const { node, at, altitude, minZoom = LABEL_MIN_ZOOM, drop = 0 } of [...tags, ...hotspots, ...photoTags]) {
-      const { x, y, z } = maplibregl.MercatorCoordinate.fromLngLat(toLngLat(at), altitude);
-      const clip = (row) => matrix[row] * x + matrix[row + 4] * y + matrix[row + 8] * z + matrix[row + 12];
-      const w = clip(3);
-      const left = (clip(0) / w + 1) * 0.5 * width, top = (1 - clip(1) / w) * 0.5 * height;
-      const visible = zoom >= minZoom && w > 0 && left > -40 && left < width + 40 && top > 0 && top < height;
+    for (const { node, at, altitude, minZoom = LABEL_MIN_ZOOM, drop = 0, behind = null } of [...tags, ...hotspots, ...photoTags, ...stops]) {
+      const { left, top, depth } = project(at, altitude);
+      const visible = zoom >= minZoom && depth > 0 && left > -40 && left < width + 40 && top > 0 && top < height;
       node.hidden = !visible;
+      if (behind) node.classList.toggle("is-behind", depth > project(behind, altitude).depth);
       if (visible) {
         node.style.transform = `translate(${left.toFixed(1)}px, ${(top + drop).toFixed(1)}px) translate(-50%, -50%)`;
         node.style.zIndex = String(Math.round(top));
@@ -418,7 +497,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
   map.on("click", (event) => {
     onHover(null); // A tap also fires mousemove, but no mouseout follows it.
     const feature = pick(event.point, 8);
-    if (feature) onSelect(feature.properties.assetId, feature.properties.point);
+    if (feature) onSelect(feature.properties.assetId, feature.properties.point, spotAt(feature.properties, event.point));
   });
   map.on("mousemove", (event) => {
     const feature = pick(event.point, 2);
@@ -440,6 +519,13 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
     setPhotos(next) {
       photos = next;
       map.getSource("photos")?.setData(collection(photoFeatures(photos, assets)));
+      rebuildLabels();
+    },
+    /** Draws a robot mission from `planMission`, or removes it with null. */
+    setMission(plan) {
+      if (plan === mission) return;
+      mission = plan;
+      map.getSource("route")?.setData(routeFeatures(plan));
       rebuildLabels();
     },
     select(asset) {

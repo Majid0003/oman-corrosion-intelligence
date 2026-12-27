@@ -100,10 +100,11 @@ function scopeOf({ reading, status }, grade) {
   return status === "watch" || grade === 3 ? "partial" : "touchUp";
 }
 
-function costOf(asset, point, coating, area) {
+/** Cost of coating `area` m² of an asset in one campaign, with `steelArea` m² of new plate where the wall needs it. */
+export function coatingCost(asset, coating, area, steelArea = 0) {
   const items = [["coating", area * COATINGS[coating].rate], ["access", area * COST_RATES.access[asset.kind]]];
   if (asset.insulated) items.push(["insulation", area * COST_RATES.insulation]);
-  if (point.rul < 2) items.push(["steel", surfaceArea(asset, point.index) * COST_RATES.steelShare * COST_RATES.steel]);
+  if (steelArea) items.push(["steel", steelArea * COST_RATES.steel]);
   items.push(["mobilisation", COST_RATES.mobilisation]);
   const direct = items.reduce((sum, [, omr]) => sum + omr, 0);
   items.push(["engineering", direct * COST_RATES.engineering], ["contingency", direct * COST_RATES.contingency]);
@@ -124,12 +125,14 @@ export function planMaintenance({ asset, point, profile, category, grade = null,
   const coating = chooseCoating(asset, category);
   const scope = scopeOf(point, grade);
   const area = surfaceArea(asset, point.index) * SCOPE_SHARE[scope];
+  const steelRepair = point.rul < 2;
+  const steelArea = steelRepair ? surfaceArea(asset, point.index) * COST_RATES.steelShare : 0;
   const elapsed = Math.max(0, (Date.parse(finish) - Date.parse(point.reading.date)) / (365.2425 * DAY_MS));
   return {
     urgency, deadline, start, finish, window: window || null, ideal: season?.ideal ?? null, peak: season?.peak ?? null,
     /** True when remaining life does not allow waiting for the best season. */
     early: Boolean(season) && season.ideal.from !== (window || null)?.from,
     coating, scope, area, thicknessAtFinish: Math.max(0, point.reading.thickness - point.rate * elapsed),
-    steelRepair: point.rul < 2, coatingDue: grade !== null && grade >= 3, cost: costOf(asset, point, coating, area),
+    steelRepair, coatingDue: grade !== null && grade >= 3, cost: coatingCost(asset, coating, area, steelArea),
   };
 }

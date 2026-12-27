@@ -12,20 +12,24 @@ import { createEvidenceStore, latestPhotos, photosAt } from "./evidence.js";
 import {
   METHODS, assessWith, createId, createQueue, createRecord, findProblem, oldestFirst, parseThickness, quarterOf, toCsv, toUpdates, today,
 } from "./field.js";
+import { WEATHER_LIMITS, WORK_HOURS, dailyWindows, firstWindow, forecastUrl, readForecast } from "./forecast.js";
 import { AREAS, HOME_REGION, INSPECTION_DATES, REGIONS, SAMPLE_CSV, applyInspections, createAssets } from "./plant.js";
 import {
-  englishBriefing, englishNotes, formatDate, formatDateTime, formatMonth, formatNumber, formatPacketTime, getLanguage, lifeText, localized,
+  englishBriefing, englishNotes, formatDate, formatDateTime, formatDay, formatDuration, formatMonth, formatNumber, formatPacketTime, getLanguage, lifeText, localized,
   pointName, recommendation, seaName, setLanguage, standard, t,
 } from "./i18n.js";
-import { COATINGS, filmThickness, planMaintenance, seasonalProfile } from "./planner.js";
+import { MAX_WAYPOINTS, ROBOT, compass, createWaypoint, missionFile, planMission } from "./mission.js";
+import { COATINGS, COST_RATES, filmThickness, planMaintenance, seasonalProfile } from "./planner.js";
 import { startServiceWorker, watchConnection, watchInstall } from "./offline.js";
+import { issuePassport, passportFile, passportInLink, qrSegments, verifyLink, verifyPassport } from "./passport.js";
+import { COATING_LIFE_YEARS, SCENARIOS, SCENARIO_DEFAULTS, WASH_PROGRAMMES, simulate, singleCoatLife } from "./scenario.js";
 import { keepPackets, packetFromRow, packetLife, receiveSimulated, recentPackets, simulatePacket } from "./telemetry.js";
 import { HEAT_GRADIENT, createTwin, wallLossColor } from "./twin3d.js";
 import { ANALYSIS_SIZE, SAMPLES, gradeSurface, sampleSurface } from "./vision.js";
 
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
 const STATUSES = ["critical", "watch", "healthy"];
-const TABS = { assets: "assets.title", field: "field.title", climate: "climate.title", finance: "finance.title", data: "data.title" };
+const TABS = { assets: "assets.title", field: "field.title", climate: "climate.title", finance: "finance.title", scenario: "scenario.title", mission: "mission.title", data: "data.title" };
 const ARCHIVE_METRICS = { chloride: "mg/m²·day", humidity: "%", wetness: "h/day" };
 const METALS = [
   ["carbon_steel", "estimated_iso_9223_category"],
@@ -45,6 +49,8 @@ const FOLLOW_INTERVAL_MS = 8000;
 const CARD_MS = 20 * 1000;
 const DEFAULT_AMBIENT_C = 30;
 const CODES_KEY = "rasd-cmms-codes";
+const FORECAST_KEY = "rasd-forecast";
+const FORECAST_FRESH_MS = 60 * 60 * 1000;
 const GRADE_COLORS = ["#10b981", "#84cc16", "#facc15", "#f59e0b", "#f97316", "#ef4444"];
 const MAX_PHOTO_MB = 40;
 /** Longest side of the photo kept as evidence. */
@@ -68,10 +74,20 @@ const state = {
   packets: [], stream: null, keys: [], newKey: null, gatewayNotice: null,
   // Graded photos of this account, oldest first. `at` is the spot that `notice` is about and `shown` a photo picked from the gallery.
   photos: [], vision: { busy: false, notice: null, at: null, shown: null, mask: true, sample: 0 },
+  scenario: { ...SCENARIO_DEFAULTS, scope: "all" },
+  // `verdict` is null for a passport issued here and the result of the check for one opened from a link.
+  passport: { passport: null, verdict: null, checking: false, notice: null },
+  mission: { waypoints: [], full: false }, forecast: { hours: null, at: null, failed: false, loading: false },
   planRegion: HOME_REGION, order: { spots: null, system: "sap", format: "json" },
   account: null, sync: null, auth: { mode: "signIn", busy: false, notice: null },
 };
 let assessments = [];
+/** Result of the what-if simulator, and the robot route, as last drawn. */
+let simulation = null, route = null;
+/** The open panel the map was last drawn for. */
+let drawnTab = null;
+/** The passport printed in the executive report, valid while `assessments` is still the same list. */
+let reportPassport = { assessments: null, passport: null };
 let twin = null;
 let playTimer = null;
 let syncing = false, syncAgain = false, syncRetry = null;
@@ -271,6 +287,8 @@ function renderInspector() {
       <button class="button" type="button" data-inspect data-key="inspect">${icon("field")}${t("field.new")}</button>
       <a class="button button-dispatch" href="${whatsAppLink(assessAsset(asset, 3))}" target="_blank" rel="noopener noreferrer" data-key="dispatch">${icon("chat")}${t("dispatch.button")}</a>
       <button class="button" type="button" data-order data-key="order">${icon("order")}${t("cmms.button")}</button>
+      <button class="button" type="button" data-passport data-key="passport">${icon("passport")}${t("passport.button")}</button>
+      <button class="button" type="button" data-what-if data-key="what-if">${icon("scenario")}${t("scenario.button")}</button>
 
       <h3>${t(asset.kind === "tank" ? "inspector.courses" : "inspector.cmls")}</h3>
       <div class="shell is-${asset.kind}">
@@ -459,6 +477,9 @@ function adoptAccount() {
     state.packets = [];
     state.photos = [];
     state.order.spots = null;
+    state.mission.waypoints = [];
+    routeChanged();
+    if (!state.passport.checking) $("passport-dialog").close();
     $("order-dialog").close();
     showCard(null);
     fieldInput("thickness").value = "";
@@ -528,7 +549,7 @@ async function startAccount() {
   if (linkFailed) history.replaceState(null, "", location.pathname);
   adoptAccount();
   if (!stopFollowing) followAccount();
-  if (!state.account && (linkFailed || !readPreference(GUEST_KEY))) openAuth(linkFailed ? { key: "auth.linkFailed", error: true } : null);
+  if (!state.account && !$("passport-dialog").open && (linkFailed || !readPreference(GUEST_KEY))) openAuth(linkFailed ? { key: "auth.linkFailed", error: true } : null);
 }
 
 // ---------------------------------------------------------------- Field inspection
@@ -1352,6 +1373,410 @@ async function copyOrder() {
   renderOrder();
 }
 
+// ---------------------------------------------------------------- What-if simulator
+
+const beforeAfter = (now, later) => (later ? html`<bdi dir="ltr">${now} → ${later}</bdi>` : now);
+const signed = (value, format) => html`<span class="${value < 0 ? "is-loss" : "is-gain"}">${format(value)}</span>`;
+const percentText = (share) => html`<bdi dir="ltr">${share === null ? "—" : `${formatNumber(share * 100)}%`}</bdi>`;
+
+function scenarioName(id) {
+  const { deferral, wash } = state.scenario;
+  if (id === "defer") return `${t("scenario.defer")} ${t(`scenario.months${deferral}`)}`;
+  return id === "wash" ? `${t("scenario.wash")} ${wash}%` : t(`scenario.${id}`);
+}
+
+function runSimulation() {
+  const { scope, ...options } = state.scenario;
+  const climate = climateAt(HOME_REGION);
+  simulation = simulate((scope === "all" ? state.assets.map(({ id }) => id) : [scope]).map(latestAssessment), options, {
+    today: today(), category: climate?.estimated_iso_9223_category ?? null, saltMultiplier: climate ? saltAcceleration(climate) : null,
+  });
+}
+
+/** Thickness of one wall from today to the horizon, without action and in the scenario. */
+function wallChart(before, after, { minimum }, horizon) {
+  const walls = [...before, ...after].map(([, wall]) => wall);
+  const low = Math.min(minimum, ...walls), high = Math.max(...walls), margin = (high - low) * 0.12 || 1;
+  const x = (time) => 40 + (time / horizon) * 322;
+  const y = (wall) => 14 + ((high + margin - wall) / (high - low + 2 * margin)) * 118;
+  const line = (path) => path.map(([time, wall]) => `${x(time).toFixed(1)},${y(wall).toFixed(1)}`).join(" ");
+  const step = horizon <= 12 ? 2 : horizon <= 24 ? 4 : 6;
+  return html`
+    <div class="curve-key"><span style="--curve:#94a9b3">${t("scenario.none")}</span><span style="--curve:#64dcc4">${scenarioName(state.scenario.scenario)}</span></div>
+    <svg class="chart" viewBox="0 0 380 160" role="img" aria-label="${t("scenario.curveLabel", { years: horizon, wall: formatNumber(before[0][1], 1), minimum: formatNumber(minimum, 1) })}">
+      <text x="34" y="${(y(high) + 4).toFixed(1)}" text-anchor="end">${formatNumber(high, 1)}</text>
+      <line x1="40" x2="362" y1="${y(minimum).toFixed(1)}" y2="${y(minimum).toFixed(1)}" stroke="${COLORS.critical}" stroke-dasharray="5 4"/>
+      <text x="34" y="${(y(minimum) + 4).toFixed(1)}" text-anchor="end" fill="${COLORS.critical}">${formatNumber(minimum, 1)}</text>
+      <polyline points="${line(before)}" fill="none" stroke="#94a9b3" stroke-width="2" stroke-linejoin="round"/>
+      <polyline points="${line(after)}" fill="none" stroke="#64dcc4" stroke-width="2.5" stroke-linejoin="round"/>
+      ${Array.from({ length: Math.floor(horizon / step) + 1 }, (_, i) => html`<text x="${x(i * step).toFixed(1)}" y="152" text-anchor="middle">${i * step}</text>`)}
+    </svg>`;
+}
+
+function renderScenarioForm() {
+  const { scope, scenario, deferral, wash } = state.scenario;
+  const form = $("scenario-form"), climate = climateAt(HOME_REGION);
+  show(form.elements.scope, html`<option value="all">${t("finance.scopeAll")}</option>${state.assets.map(({ id, tag, name }) => html`<option value="${id}">${tag} • ${localized(name)}</option>`)}`);
+  form.elements.scope.value = scope;
+  for (const [name, chosen] of [["scenario", scenario], ["deferral", deferral], ["wash", wash]]) {
+    for (const button of form.querySelectorAll(`button[data-${name}]`)) button.setAttribute("aria-pressed", String(button.dataset[name] === String(chosen)));
+  }
+  for (const option of form.querySelectorAll("[data-for]")) option.hidden = option.dataset.for !== scenario;
+  for (const input of form.querySelectorAll("[data-unit]")) {
+    const { unit } = input.dataset;
+    input.previousElementSibling.textContent = unit === "times" ? `×${input.value}` : unit === "percent" ? `${input.value}%` : `${input.value} ${t(`unit.${unit}`)}`;
+  }
+  const salt = climate && saltAcceleration(climate);
+  $("scenario-about").textContent = scenario === "wash" && !climate ? t("scenario.noClimate") : t(`scenario.about.${scenario}`, {
+    years: COATING_LIFE_YEARS, visits: WASH_PROGRAMMES[wash], before: salt && formatNumber(salt, 1), after: salt && formatNumber(salt * simulation.factor, 1),
+  });
+}
+
+function renderScenario() {
+  runSimulation();
+  renderScenarioForm();
+  const { scenario, deferral, horizon, discount, multiplier } = state.scenario;
+  const { baseline, focus, deferralPenalty } = simulation, run = simulation[scenario];
+  const wallOf = ({ walls }) => walls.find(({ asset, point }) => asset === focus.asset && point.index === focus.point.index);
+  const before = wallOf(baseline), after = wallOf(run), repair = wallOf(simulation.coat).point.repair;
+  const defer = scenario === "defer", months = defer ? deferral : 12;
+  // The deferred wall is already the one at the end of the wait; the others are followed for a year.
+  const thickness = Math.max(0, defer ? after.point.reading.thickness : after.point.reading.thickness - after.point.rate * (months / 12));
+  const loss = after.point.rate * (months / 12);
+  const metric = (label, value, note, tone = "") => html`<div class="metric ${tone}"><span>${label}</span><strong>${value}</strong><small>${note}</small></div>`;
+  const breaches = defer ? run.walls.filter(({ point }) => point.reaches !== null).sort((a, b) => a.point.reaches - b.point.reaches) : [];
+  const unknown = ({ id }) => id === "wash" && simulation.factor === null;
+  const repairText = (kind) => (kind ? t(`scenario.repair.${kind}`) : "—");
+
+  show($("scenario-results"), html`
+    <p class="hint">${t("scenario.focus", { tag: focus.asset.tag, point: pointName(focus.asset, focus.point.index) })}</p>
+    <div class="metrics">
+      ${metric(t("scenario.life"), lifeText(after.point.rul), t("scenario.today", { value: lifeText(focus.rul) }), after.point.rul > focus.rul ? "is-healthy" : after.point.rul < focus.rul ? "is-critical" : "")}
+      ${metric(t("scenario.rate"), measure(after.point.rate, "mm/yr", 3), t("scenario.today", { value: formatNumber(focus.rate, 3) }))}
+      ${metric(t("scenario.thickness", { months }), measure(thickness, "mm", 2), t("scenario.loss", { loss: formatNumber(loss, 2), minimum: formatNumber(focus.point.minimum, 2) }), thickness <= focus.point.minimum ? "is-critical" : "")}
+      ${metric(t("scenario.cost"), omr(run.total), usd(run.total))}
+      ${defer
+        ? metric(t("scenario.penalty"), omr(deferralPenalty), html`${usd(deferralPenalty)} • ${t(Math.abs(deferralPenalty) < 1 ? "scenario.waitSame" : deferralPenalty > 0 ? "scenario.waitDearer" : "scenario.waitCheaper")}`, deferralPenalty >= 1 ? "is-critical" : "")
+        : unknown(run) ? metric(t("finance.net"), "—", "") : metric(t("finance.net"), omr(run.net), usd(run.net), run.net >= 0 ? "is-healthy" : "is-critical")}
+      ${metric(t("finance.roi"), percentText(run.roi), t("scenario.programme", { value: formatNumber(run.programme) }))}
+    </div>
+    ${defer && html`<div class="action" style="--status:${after.point.repair === "replace" ? COLORS.critical : COLORS.watch}"><b>${t("scenario.repair")}</b>
+      <dl class="repair"><div><dt>${t("scenario.repairNow")}</dt><dd>${repairText(repair)}</dd></div>
+      <div><dt>${t("scenario.repairLater")}</dt><dd>${repairText(after.point.repair)}${after.point.repair === "replace" && html` <bdi>(${t("scenario.repairCost", { value: multiplier })})</bdi>`}</dd></div></dl></div>
+      ${breaches.length
+        ? html`<h4>${t("scenario.breaches")}</h4><ul class="breaches">${breaches.map(({ asset, point }) => html`<li><button type="button" data-asset="${asset.id}" data-key="breach-${asset.id}-${point.index}"><b dir="ltr">${asset.tag}</b><span>${pointName(asset, point.index)}</span><strong>${point.reaches > 0 ? t("scenario.breachAt", { value: formatNumber(point.reaches, 2) }) : t("scenario.breachNow")}</strong></button></li>`)}</ul>`
+        : html`<p class="hint">${t("scenario.noBreach")}</p>`}`}`);
+
+  const fact = (key, value) => html`<div><dt>${t(key)}</dt><dd>${value}</dd></div>`;
+  show($("scenario-detail"), html`
+    <h3>${t("scenario.curve")}</h3>${wallChart(before.path, after.path, focus.point, horizon)}
+    <h3>${t("scenario.compare")}</h3>
+    <div class="order-table scenario-table"><table>
+      <thead><tr><th>${t("scenario.choice")}</th><th>RUL</th><th>${t("scenario.lcc", { years: horizon })}</th><th>${t("scenario.netRoi")}</th></tr></thead>
+      <tbody>${[baseline, ...SCENARIOS.map((id) => simulation[id])].map((item) => html`<tr class="${item.id === scenario ? "is-active" : ""}"><td>${scenarioName(item.id)}</td><td>${unknown(item) ? "—" : lifeText(wallOf(item).point.rul)}</td><td>${unknown(item) ? "—" : html`${omr(item.total)}<small>${usd(item.total)}</small>`}</td>
+        <td>${item.net === undefined || unknown(item) ? "—" : html`${signed(item.net, omr)}<small>${percentText(item.roi)}</small>`}</td></tr>`)}</tbody></table></div>
+    ${simulation.factor === null && html`<p class="hint">${t("scenario.noClimate")}</p>`}
+    <h3>${t("scenario.scopeFacts")}</h3>
+    <dl class="facts">
+      ${fact("scenario.treated", html`<bdi>${t("scenario.treatedValue", simulation)}</bdi>`)}
+      ${fact("scenario.area", measure(simulation.area, "m²"))}
+      ${fact("scenario.system", simulation.coatings.map((name) => t(`coating.${name}`)).join(" • ") || "—")}
+      ${scenario === "coat" && fact("scenario.singleCoat", lifeText(singleCoatLife(after.point.reading.thickness - focus.point.minimum, focus.rate)))}
+    </dl>
+    ${scenario === "wash" && simulation.washSkipped.length > 0 && html`<p class="hint">${t("scenario.washSkipped", { tags: simulation.washSkipped.join(", ") })}</p>`}
+    ${[["noteScope"], ["noteTime"], scenario === "coat" && ["noteCoat", { years: COATING_LIFE_YEARS }], ["noteMoney", { discount, spread: COST_RATES.spread * 100, rate: OMR_TO_USD }], ["noteLoss"]]
+      .filter(Boolean).map(([key, params]) => html`<p class="hint">${t(`scenario.${key}`, params)}</p>`)}`);
+}
+
+function changeScenario(change) {
+  const scoped = change.scope && change.scope !== state.scenario.scope;
+  Object.assign(state.scenario, change);
+  renderScenario();
+  drawTwin();
+  if (!scoped) return;
+  if (change.scope === "all") twin?.home();
+  else twin?.focusAsset(state.assets.find(({ id }) => id === change.scope));
+}
+
+// ---------------------------------------------------------------- Robot mission and weather window
+
+function routeChanged() {
+  route = state.mission.waypoints.length ? planMission(state.mission.waypoints, state.assets) : null;
+  if (shownTab() !== "mission") return;
+  renderMission();
+  twin?.setMission(route);
+}
+
+function addWaypoints(waypoints) {
+  const room = MAX_WAYPOINTS - state.mission.waypoints.length;
+  state.mission.waypoints.push(...waypoints.slice(0, room));
+  state.mission.full = waypoints.length > room;
+  routeChanged();
+}
+
+function addWaypoint(assetId, index, spot) {
+  const asset = state.assets.find(({ id }) => id === assetId), form = $("mission-form").elements;
+  addWaypoints([createWaypoint(asset, index, spot)]);
+  form.asset.value = assetId;
+  renderMissionPoints();
+  form.point.value = String(index);
+}
+
+function changeWaypoints(waypoints) {
+  Object.assign(state.mission, { waypoints, full: false });
+  routeChanged();
+}
+
+function renderMissionPoints() {
+  const { asset: select, point } = $("mission-form").elements, chosen = point.value;
+  const asset = state.assets.find(({ id }) => id === select.value);
+  show(point, html`${asset.points.map((_, index) => html`<option value="${index}">${pointName(asset, index)}</option>`)}`);
+  point.value = Number(chosen) < asset.points.length ? chosen || "0" : "0";
+}
+
+function renderMission() {
+  const { asset: select } = $("mission-form").elements, chosen = select.value || state.selected?.id || state.assets[0].id;
+  show(select, html`${state.assets.map(({ id, tag, name }) => html`<option value="${id}">${tag} • ${localized(name)}</option>`)}`);
+  select.value = chosen;
+  renderMissionPoints();
+
+  const plan = route ?? planMission([], state.assets), empty = !plan.stops.length;
+  const metric = (label, value, note) => html`<div class="metric"><span>${t(label)}</span><strong>${value}</strong><small>${note}</small></div>`;
+  show($("mission-summary"), html`<div class="metrics">
+    ${metric("mission.length", measure(plan.crawl, "m", 1), t("mission.lengthNote", { count: plan.stops.length, carried: formatNumber(plan.carried) }))}
+    ${metric("mission.scan", formatDuration(plan.scan), t("mission.scanNote", { speed: ROBOT.speed, dwell: ROBOT.dwell }))}
+    ${metric("mission.batteries", plan.batteries, t("mission.batteriesNote", { energy: formatNumber(plan.energy), pack: ROBOT.pack }))}
+    ${metric("mission.total", formatDuration(plan.total), t("mission.totalNote"))}</div>`);
+  $("mission-notice").textContent = state.mission.full ? t("mission.full", { max: MAX_WAYPOINTS }) : "";
+  $("mission-critical").disabled = !urgentSpots().length;
+  $("mission-export").disabled = empty;
+
+  const insulated = [...new Set(plan.stops.filter(({ asset }) => asset.insulated).map(({ asset }) => asset.tag))];
+  show($("mission-route"), html`
+    <h3>${t("mission.route")}</h3>
+    ${empty ? html`<p class="hint">${t("mission.empty")}</p>` : html`
+      <ol class="queue waypoints">${plan.stops.map(({ waypoint, asset, driven, arrival }, order) => html`<li>
+        <b class="stop-number">${order + 1}</b>
+        <div><span><b dir="ltr">${asset.tag}</b> ${pointName(asset, waypoint.index)}</span>
+          <small>${t(asset.kind === "tank" ? "mission.stopTank" : "mission.stopPipe", {
+            height: formatNumber(waypoint.z, 1), driven: formatNumber(driven, 1), time: formatDuration(arrival),
+            bearing: asset.kind === "tank" && formatNumber(compass(waypoint.azimuth)), chainage: asset.kind === "pipe" && formatNumber(waypoint.chainage, 1),
+          })}</small></div>
+        <button class="icon-button" type="button" data-stop="${order}" data-key="stop-${order}" aria-label="${t("mission.remove", { n: order + 1 })}">${icon("trash")}</button></li>`)}</ol>
+      ${insulated.length > 0 && html`<p class="caution">${t("mission.insulated", { tags: insulated.join(", ") })}</p>`}
+      <div class="button-row"><button class="button" type="button" data-route="undo" data-key="route-undo">${t("mission.undo")}</button>
+        <button class="button" type="button" data-route="clear" data-key="route-clear">${t("mission.clear")}</button></div>`}`);
+  renderForecast(plan);
+}
+
+const windowHours = ({ from, to }) => html`<bdi dir="ltr">${from.slice(11)}–${to.slice(11)}</bdi>`;
+const forecastDays = () => (state.forecast.hours ? dailyWindows(state.forecast.hours, muscatNow()) : []);
+
+function renderForecast(plan) {
+  const { at, failed, loading } = state.forecast, days = forecastDays();
+  if (!days.length) {
+    show($("forecast"), failed && !loading
+      ? html`<p class="notice is-error">${t("forecast.failed")}</p><button class="button" type="button" data-forecast="retry" data-key="forecast-retry">${icon("sync")}${t("forecast.retry")}</button>`
+      : html`<p class="hint">${t("forecast.loading")}</p>`);
+    return;
+  }
+  const limits = { humidity: { limit: WEATHER_LIMITS.humidity }, dew: { limit: WEATHER_LIMITS.spread } };
+  const verdict = (blocker) => t(`forecast.${blocker ?? "safe"}`, limits[blocker]);
+  const describe = ({ time, temperature, humidity, spread, blocker }) => (blocker === "missing" ? `${time.slice(11)} • ${verdict(blocker)}` : t("forecast.hour", {
+    time: time.slice(11), temperature: formatNumber(temperature, 1), humidity: formatNumber(humidity), spread: formatNumber(spread, 1), verdict: verdict(blocker),
+  }));
+  const longest = days.map(({ best }) => best).reduce((top, best) => (best && best.hours > (top?.hours ?? 0) ? best : top), null);
+  const needed = Math.ceil(plan.total / 3600), fitting = needed ? firstWindow(days, needed) : longest;
+  const duration = formatDuration(plan.total);
+  show($("forecast"), html`
+    ${failed && html`<p class="notice is-error">${t("forecast.saved")}</p>`}
+    <p class="action" style="--status:${fitting ? COLORS.healthy : COLORS.watch}"><b>${needed ? t("forecast.fits", { duration }) : t("forecast.longest")}</b>
+      ${fitting ? html`${formatDay(fitting.from.slice(0, 10))} ${windowHours(fitting)}` : longest ? t("forecast.tooLong", { duration }) : t("forecast.allBlocked")}</p>
+    <div class="forecast-head"><span></span><span class="forecast-axis" dir="ltr" aria-hidden="true">${[0, 6, 12, 18, 24].map((hour) => html`<i>${String(hour).padStart(2, "0")}</i>`)}</span><small>${t("forecast.column")}</small></div>
+    <ol class="forecast">${days.map(({ date, hours, best }) => html`<li>
+      <b>${formatDay(date, "numeric")}</b>
+      <span class="forecast-hours" dir="ltr" aria-hidden="true">${hours.map((hour) => html`<i class="is-${hour.blocker ?? "safe"} ${hour.past ? "is-past" : ""}" title="${describe(hour)}"></i>`)}</span>
+      <small>${best ? windowHours(best) : t("forecast.none")}</small></li>`)}</ol>
+    <ul class="forecast-key">${["safe", "humidity", "dew", "rain"].map((kind) => html`<li><i class="is-${kind}"></i>${t(`forecast.${kind}`, limits[kind])}</li>`)}</ul>
+    <p class="hint">${t("forecast.updated", { time: formatDateTime(at) })}</p>
+    <p class="hint">${t("forecast.note", { from: WORK_HOURS[0], to: WORK_HOURS[1] })}</p>`);
+}
+
+/** Loads the forecast when the saved one is over an hour old. The last good one stays on the device for offline use. */
+async function loadForecast() {
+  const { forecast } = state;
+  if (forecast.loading) return;
+  if (!forecast.hours) {
+    try {
+      const saved = JSON.parse(readPreference(FORECAST_KEY));
+      if (saved) Object.assign(forecast, { hours: readForecast(saved.response), at: saved.at });
+    } catch { /* unreadable: the network copy replaces it */ }
+  }
+  if (Date.now() - forecast.at < FORECAST_FRESH_MS && forecastDays().length) return;
+  forecast.loading = true;
+  try {
+    const response = await (await fetchOk(forecastUrl(region(HOME_REGION).coordinates))).json();
+    Object.assign(forecast, { hours: readForecast(response), at: Date.now(), failed: false });
+    savePreference(FORECAST_KEY, JSON.stringify({ at: forecast.at, response }));
+  } catch (error) {
+    console.error(error);
+    forecast.failed = true;
+  }
+  forecast.loading = false;
+  if (shownTab() === "mission") renderMission();
+}
+
+function exportMission() {
+  const days = forecastDays();
+  const text = missionFile({
+    plan: route, readingOf: (assetId, index) => latestAssessment(assetId).points[index], site: regionName(HOME_REGION), createdAt: muscatNow(),
+    notice: `${t("mission.fileNotice")} ${t("cmms.review")}`,
+    weather: days.length ? {
+      source: "Open-Meteo", fetched_at: new Date(state.forecast.at).toISOString(), timezone: "Asia/Muscat",
+      limits: { humidity_below_percent: WEATHER_LIMITS.humidity, dew_point_margin_c: WEATHER_LIMITS.spread, rain_mm: 0 },
+      windows: days.map(({ date, best }) => ({ date, from: best?.from ?? null, to: best?.to ?? null, hours: best?.hours ?? 0 })),
+    } : null,
+  });
+  saveFile(text, MIME.json, `rasd-mission-${today()}.json`);
+}
+
+// ---------------------------------------------------------------- Integrity passport
+
+const pageAddress = () => `${location.origin}${location.pathname}`;
+const groupedHash = (hash) => html`<code class="fingerprint" dir="ltr">${hash.match(/.{8}/g).join(" ")}</code>`;
+
+function qrMarkup(passport) {
+  // The plant passport is long: the lower correction level keeps its modules large enough to scan from paper.
+  const code = qrcode(0, passport.facility ? "L" : "M");
+  for (const [text, mode] of qrSegments(verifyLink(pageAddress(), passport))) code.addData(text, mode);
+  code.make();
+  const size = code.getModuleCount(), cells = Array.from({ length: size }, (_, index) => index);
+  const path = cells.flatMap((row) => cells.filter((column) => code.isDark(row, column)).map((column) => `M${column + 4} ${row + 4}h1v1h-1z`)).join("");
+  // Three whole pixels per module: uneven modules are hard for a camera to read.
+  return html`<figure class="passport-qr"><svg width="${(size + 8) * 3}" viewBox="0 0 ${size + 8} ${size + 8}" shape-rendering="crispEdges" role="img" aria-label="${t("passport.qrLabel")}"><path fill="#fff" d="M0 0h${size + 8}v${size + 8}H0z"/><path fill="#000" d="${path}"/></svg><figcaption>${t("passport.scan")}</figcaption></figure>`;
+}
+
+const passportSummary = (passport, withCode = true) => html`
+  <div class="passport-seal">
+    ${withCode && (typeof qrcode === "undefined" ? html`<p class="hint">${t("passport.noQr")}</p>` : qrMarkup(passport))}
+    <dl class="facts">
+      <div><dt>${t("passport.subject")}</dt><dd><bdi dir="ltr">${passport.subject}</bdi></dd></div>
+      <div><dt>${t("passport.issued")}</dt><dd><bdi dir="ltr">${passport.issuedAt.slice(0, 19).replace("T", " ")}</bdi></dd></div>
+      <div><dt>${t("passport.points")}</dt><dd>${passport.rows.length}</dd></div>
+      <div class="is-stacked"><dt>${t("passport.fingerprint")}</dt><dd>${groupedHash(passport.hash)}</dd></div>
+    </dl>
+  </div>`;
+
+const passportTable = ({ rows }) => html`<table class="passport-table">
+  <thead><tr><th>${t("report.asset")}</th><th>${t("passport.measured")}</th><th>T-min</th><th>CR</th><th>RUL</th><th>${t("passport.date")}</th><th>${t("passport.source")}</th><th>${t("report.status")}</th></tr></thead>
+  <tbody>${rows.map(({ tag, point, thickness, minimum, rate, rul, date, cui, source, status }) => html`<tr>
+    <td><bdi dir="ltr"><b>${tag}</b> #${point}</bdi></td><td>${measure(thickness, "mm", 1)}</td><td>${measure(minimum, "mm", 1)}</td><td>${measure(rate, "mm/yr", 3)}</td><td>${lifeText(rul)}</td>
+    <td><bdi dir="ltr">${date}</bdi></td><td>${t(`passport.source.${source}`)}</td><td>${statusChip(status)}${cui && " CUI"}</td></tr>`)}</tbody></table>`;
+
+const isTrial = ({ rows }) => rows.some(({ source }) => source !== "entered");
+
+async function openPassport(assetId = null) {
+  const items = (assetId ? [assetId] : state.assets.map(({ id }) => id)).map(latestAssessment);
+  let passport = null;
+  try {
+    passport = await issuePassport(items, muscatNow(), { facility: !assetId });
+  } catch (error) {
+    console.error(error);
+  }
+  state.passport = { passport, verdict: null, checking: false, notice: null };
+  showPassport();
+}
+
+function showPassport() {
+  renderPassport();
+  if (!$("passport-dialog").open) $("passport-dialog").showModal();
+}
+
+/** Opens the check when the address carries a passport, as it does after scanning a QR code. */
+async function checkPassportLink() {
+  const code = passportInLink(location.hash);
+  if (code === null) return;
+  let verdict = null, failed = false;
+  state.passport = { passport: null, verdict, checking: true, notice: null };
+  showPassport();
+  try {
+    verdict = await verifyPassport(code);
+  } catch (error) {
+    console.error(error);
+    failed = true;
+  }
+  state.passport = { passport: verdict?.passport ?? null, verdict, checking: true, failed, notice: null };
+  renderPassport();
+}
+
+const verdictOf = ({ verdict, failed }) => {
+  if (failed) return "failed";
+  if (!verdict) return "unreadable";
+  return !verdict.intact ? "changed" : verdict.consistent ? "intact" : "inconsistent";
+};
+
+function renderPassport() {
+  const { passport, checking, notice } = state.passport;
+  $("passport-title").textContent = t(checking ? "passport.verifyTitle" : "passport.title");
+  $("passport-intro").textContent = checking ? t("passport.verifyIntro") : passport ? t(passport.facility ? "passport.introFacility" : "passport.introAsset", passport) : "";
+  $("passport-actions").hidden = checking || !passport;
+  const outcome = checking ? verdictOf(state.passport) : passport ? null : "failed";
+  show($("passport-content"), html`
+    ${outcome && html`<p class="verdict is-${outcome === "intact" ? "intact" : "critical"}" role="status">${icon(outcome === "intact" ? "passport" : "alert")}<b>${t(`passport.${outcome}`)}</b></p>`}
+    ${passport && html`${passportSummary(passport, !checking)}
+      ${isTrial(passport) && html`<p class="caution">${t("passport.trial")}</p>`}
+      <div class="order-table" tabindex="0" role="region" aria-label="${t("passport.points")}">${passportTable(passport)}</div>
+      <p class="hint">${t("passport.statement")}</p>
+      ${!checking && html`<p class="hint">${t("passport.linkHint")}</p>`}`}`);
+  $("passport-notice").textContent = notice ? t(notice.key) : "";
+  $("passport-notice").classList.toggle("is-error", Boolean(notice?.error));
+}
+
+function downloadPassport() {
+  const { passport } = state.passport;
+  const text = passportFile(passport, { link: verifyLink(pageAddress(), passport), notice: t(isTrial(passport) ? "passport.trial" : "report.notice"), statement: t("passport.statement") });
+  saveFile(text, MIME.json, `rasd-passport-${passport.subject}-${today()}.json`);
+}
+
+async function copyPassportLink() {
+  try {
+    await navigator.clipboard.writeText(verifyLink(pageAddress(), state.passport.passport));
+    state.passport.notice = { key: "passport.copied" };
+  } catch {
+    state.passport.notice = { key: "gateway.copyFailed", error: true };
+  }
+  renderPassport();
+}
+
+function passportClosed() {
+  if (passportInLink(location.hash) !== null) history.replaceState(null, "", location.pathname + location.search);
+  state.passport = { passport: null, verdict: null, checking: false, notice: null };
+}
+
+/** One printed page for the passport in the open dialog, with room for the signature that the fingerprint does not replace. */
+function renderPassportSheet({ passport, checking }) {
+  show($("report"), html`
+    <header><div><h1>${t(checking ? "passport.verifyTitle" : "passport.title")}</h1><p>${t("brand.name")} • ${t("brand.tagline")}</p></div>
+      <dl><div><dt>${t("report.site")}</dt><dd>${regionName(HOME_REGION)}</dd></div><div><dt>${t("report.issued")}</dt><dd>${formatDate(passport.issuedAt)}</dd></div></dl></header>
+    ${checking && html`<p class="report-notice"><b>${t(`passport.${verdictOf(state.passport)}`)}</b></p>`}
+    ${isTrial(passport) && html`<p class="report-notice"><b>${t("passport.trial")}</b></p>`}
+    ${passportSummary(passport)}
+    ${passportTable(passport)}
+    <p class="report-small">${t("passport.statement")} ${t("report.notice")}</p>
+    <dl class="signatures">${["engineer", "signature", "signDate"].map((key) => html`<div><dt>${t(`passport.${key}`)}</dt><dd></dd></div>`)}</dl>`);
+}
+
+async function printReport() {
+  const sealed = assessments;
+  try {
+    reportPassport = { assessments: sealed, passport: await issuePassport(sealed, muscatNow(), { facility: true }) };
+  } catch (error) {
+    // The report is still useful without its fingerprint, and says that it has none.
+    console.error(error);
+  }
+  window.print();
+}
+
 // ---------------------------------------------------------------- Import and report
 
 function importInspections(text, file) {
@@ -1431,7 +1856,9 @@ function renderReport() {
       <p class="report-small">${t("climate.disclaimer")}</p>`}
     <h2>${t("report.finance", { years: financeNumber("horizon") })}</h2>
     <table class="report-finance"><tbody>${[["finance.untreated", model.untreated], ["finance.treated", model.treated], ["finance.programCost", financeNumber("programCost")], ["finance.net", model.net]].map(([key, value]) => html`<tr><th>${t(key)}</th><td>${omr(value)}</td><td>${usd(value)}</td></tr>`)}</tbody></table>
-    <p class="report-small">${financeInput("scope").selectedOptions[0].textContent} • ${t("finance.region")}: ${financeInput("region").selectedOptions[0].textContent}. ${t("finance.note", { spread: RISK_ASSUMPTIONS.rateSpread, cui: RISK_ASSUMPTIONS.cuiRateFactor, rate: OMR_TO_USD })}</p>`);
+    <p class="report-small">${financeInput("scope").selectedOptions[0].textContent} • ${t("finance.region")}: ${financeInput("region").selectedOptions[0].textContent}. ${t("finance.note", { spread: RISK_ASSUMPTIONS.rateSpread, cui: RISK_ASSUMPTIONS.cuiRateFactor, rate: OMR_TO_USD })}</p>
+    <h2>${t("passport.title")}</h2>
+    ${reportPassport.assessments === assessments ? html`${passportSummary(reportPassport.passport)}<p class="report-small">${t("passport.statement")}</p>` : html`<p class="report-small">${t("passport.reportHint")}</p>`}`);
 }
 
 // ---------------------------------------------------------------- Layout and actions
@@ -1466,16 +1893,38 @@ const shownTab = () => (singlePanelLayout.matches && state.selected ? null : sta
 function renderPanel() {
   const tab = shownTab();
   $("panel").hidden = !tab;
+  if (tab !== drawnTab && tab !== "scenario") drawTwin();
   for (const button of document.querySelectorAll("[data-tab]")) button.setAttribute("aria-pressed", String(button.dataset.tab === tab));
   for (const section of document.querySelectorAll("[data-panel].panel-body")) section.hidden = section.dataset.panel !== tab;
   if (!tab) return;
   $("panel-title").textContent = t(TABS[tab]);
-  ({ assets: renderAssetTree, field: renderField, climate: renderClimate, finance: renderFinance, data: renderData })[tab]();
+  ({ assets: renderAssetTree, field: renderField, climate: renderClimate, finance: renderFinance, scenario: renderScenario, mission: renderMission, data: renderData })[tab]();
+  if (tab === "scenario") drawTwin();
+}
+
+/** What the map shows: the simulated walls while the simulator is open, otherwise the selected quarter. */
+function shownAssessments() {
+  if (shownTab() !== "scenario" || !simulation) return assessments;
+  const simulated = simulation[state.scenario.scenario].assessments;
+  return state.assets.map(({ id }) => simulated.find(({ asset }) => asset.id === id) ?? latestAssessment(id));
+}
+
+function drawTwin() {
+  const simulating = shownTab() === "scenario";
+  drawnTab = shownTab();
+  twin?.update(shownAssessments(), state.colorMode);
+  twin?.setMission(drawnTab === "mission" ? route : null);
+  $("scenario-badge").hidden = !simulating;
+  $("scenario-badge").textContent = simulating ? t("scenario.badge", { name: scenarioName(state.scenario.scenario) }) : "";
+  // The simulator always starts from today, so the quarter slider would have no effect.
+  for (const id of ["timeline", "play-button"]) $(id).disabled = simulating;
 }
 
 function openTab(tab) {
   state.tab = tab;
   if (tab && singlePanelLayout.matches) state.selected = null;
+  if (tab === "scenario" && playTimer) { stopPlaying(); renderTimeline(); }
+  if (tab === "mission") loadForecast();
   renderSelection();
   updateLayout();
 }
@@ -1499,6 +1948,13 @@ function selectAsset(id, point = assessmentOf(id).governing.index) {
   if (changed) twin?.focusAsset(assessmentOf(id).asset);
 }
 
+/** A click on the map serves the open panel: it adds a waypoint, picks the simulated asset, or opens the inspector. */
+function pickOnMap(id, point, spot) {
+  if (shownTab() === "mission") addWaypoint(id, point, spot);
+  else if (shownTab() === "scenario") changeScenario({ scope: id });
+  else selectAsset(id, point);
+}
+
 function closeInspector() {
   const id = state.selected.id;
   state.selected = null;
@@ -1520,10 +1976,11 @@ function goToRegion(id) {
 
 function assess() {
   assessments = state.assets.map((asset) => assessAsset(asset, state.quarter));
-  twin?.update(assessments, state.colorMode);
   renderKpis();
   renderTimeline();
   renderInspector();
+  // New readings, so the map is drawn again even when the open panel is the same.
+  drawnTab = undefined;
   renderPanel();
   const { length } = urgentSpots();
   $("orders-button").querySelector("span").textContent = t("cmms.batchButton", { count: length });
@@ -1578,6 +2035,7 @@ function applyLanguage() {
   renderConnection();
   photosChanged();
   renderOrder();
+  if ($("passport-dialog").open) renderPassport();
 }
 
 // Storage can be blocked by browser privacy settings; the choice then lasts for this visit.
@@ -1736,6 +2194,46 @@ function bindEvents() {
     savePreference(CODES_KEY, JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))));
     renderOrder();
   });
+  onData("inspector", "passport", () => openPassport(state.selected.id));
+  onData("inspector", "what-if", () => {
+    state.scenario.scope = state.selected.id;
+    openTab("scenario");
+    $("panel").focus({ preventScroll: true });
+  });
+  on("passport-button", "click", () => openPassport());
+  on("passport-close", "click", () => $("passport-dialog").close());
+  on("passport-dialog", "close", passportClosed);
+  on("passport-print", "click", () => window.print());
+  on("passport-download", "click", downloadPassport);
+  on("passport-copy", "click", copyPassportLink);
+  window.addEventListener("hashchange", checkPassportLink);
+
+  on("scenario-form", "submit", (event) => event.preventDefault());
+  on("scenario-form", "input", (event) => {
+    const { name, value } = event.target;
+    changeScenario({ [name]: ["scope", "basis"].includes(name) ? value : Number(value) });
+  });
+  onData("scenario-choice", "scenario", (scenario) => changeScenario({ scenario }));
+  onData("scenario-deferral", "deferral", (months) => changeScenario({ deferral: Number(months) }));
+  onData("scenario-wash", "wash", (percent) => changeScenario({ wash: Number(percent) }));
+  onData("scenario-results", "asset", (scope) => changeScenario({ scope }));
+
+  on("mission-form", "submit", (event) => {
+    event.preventDefault();
+    const { asset, point } = event.target.elements;
+    addWaypoint(asset.value, Number(point.value));
+  });
+  on("mission-form", "input", (event) => { if (event.target.name === "asset") renderMissionPoints(); });
+  // Plant order keeps the walk between assets short; the severity order would cross the plant back and forth.
+  on("mission-critical", "click", () => {
+    const urgent = urgentSpots();
+    addWaypoints(state.assets.flatMap((asset) => urgent.filter(({ assetId }) => assetId === asset.id).map(({ point }) => createWaypoint(asset, point))));
+  });
+  onData("mission-route", "stop", (order) => changeWaypoints(state.mission.waypoints.filter((_, index) => index !== Number(order))));
+  onData("mission-route", "route", (action) => changeWaypoints(action === "undo" ? state.mission.waypoints.slice(0, -1) : []));
+  on("mission-export", "click", exportMission);
+  onData("forecast", "forecast", () => { loadForecast(); renderMission(); });
+
   on("order-download", "click", downloadOrder);
   on("order-copy", "click", copyOrder);
 
@@ -1831,8 +2329,8 @@ function bindEvents() {
     "device_id": "crawler-07",
     "device_type": "magnetic_crawler"
   }'`;
-  on("report-button", "click", () => window.print());
-  window.addEventListener("beforeprint", renderReport);
+  on("report-button", "click", printReport);
+  window.addEventListener("beforeprint", () => (state.passport.passport ? renderPassportSheet(state.passport) : renderReport()));
 
   for (const button of document.querySelectorAll("[data-tool]")) {
     button.addEventListener("click", () => {
@@ -1861,7 +2359,7 @@ function showTooltip(hit) {
   const tooltip = $("map-tooltip");
   tooltip.hidden = !hit;
   if (!hit) return;
-  const { asset, points } = assessmentOf(hit.assetId);
+  const { asset, points } = shownAssessments().find((item) => item.asset.id === hit.assetId);
   const point = points[hit.point];
   show(tooltip, html`<b><bdi dir="ltr">${asset.tag}</bdi> ${localized(asset.name)}</b><span>${pointName(asset, hit.point)} • ${measure(point.reading.thickness, "mm", 1)} • ${lifeText(point.rul)}</span>${statusChip(point.status)}`);
   tooltip.style.transform = `translate(${Math.min(hit.x + 16, window.innerWidth - tooltip.offsetWidth - 12)}px, ${Math.min(hit.y + 16, window.innerHeight - tooltip.offsetHeight - 12)}px)`;
@@ -1873,7 +2371,7 @@ state.records = accountRecords();
 rebuildAssets();
 twin = createTwin({
   container: $("map"), overlay: $("map-overlay"), attribution: $("map-attribution"), assets: state.assets,
-  onSelect: selectAsset, onRegion: goToRegion, onHover: showTooltip,
+  onSelect: pickOnMap, onRegion: goToRegion, onHover: showTooltip,
 });
 $("map-fallback").hidden = Boolean(twin);
 bindEvents();
@@ -1883,6 +2381,7 @@ twin?.home({ duration: 0 });
 if (new URLSearchParams(location.search).get("action") === "inspect") openTab("field");
 loadClimate().then(loadArchive);
 loadPhotos();
+checkPassportLink();
 startAccount();
 setInterval(() => { loadClimate(); runSync(); }, REFRESH_MS);
 watchInstall((next) => { install = next; renderConnection(); });
