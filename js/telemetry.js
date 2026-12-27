@@ -91,13 +91,16 @@ export function packetFromRow(row, assets) {
   return asset ? { id: row.id, update: rowUpdate(row, asset), deviceId: row.device_id, receivedAt: Date.parse(row.received_at), simulated: false } : null;
 }
 
-/** Oldest first: the newest packets for the log, and those that still decide a spot's state. */
+/**
+ * Oldest first: the newest packets for the log, and those that still decide a spot's state. A simulated packet never
+ * pushes out a real one, which decides again once the simulation is removed.
+ */
 export function keepPackets(packets) {
   const sorted = [...packets].sort((a, b) => a.receivedAt - b.receivedAt);
   const deciding = new Map();
   for (const packet of sorted) {
     const { assetId, point, quarter, reading } = packet.update;
-    const spot = [assetId, point, quarter, reading.cui].join();
+    const spot = [assetId, point, quarter, reading.cui, packet.simulated].join();
     if (!(deciding.get(spot)?.update.reading.date > reading.date)) deciding.set(spot, packet);
   }
   const kept = new Set([...deciding.values(), ...sorted.slice(-LOG_SIZE)]);

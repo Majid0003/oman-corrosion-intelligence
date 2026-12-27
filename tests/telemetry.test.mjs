@@ -157,6 +157,15 @@ test("a long stream is trimmed without changing any result", () => {
   assert.equal(packetFromRow(row({ asset_code: "TK-1" }), assets), null);
 });
 
+test("removing a simulated packet brings back the real reading behind it, however old", () => {
+  const assets = createAssets();
+  const real = { ...receiveSimulated(packet({ thickness_mm: 16 }), assets, NOW), simulated: false };
+  const later = Array.from({ length: 40 }, (_, i) => (
+    { ...receiveSimulated(packet({ asset_id: "TK-204", thickness_mm: 17 }), assets, NOW + i + 1), simulated: false }));
+  const kept = keepPackets([real, ...later, receiveSimulated(packet({ thickness_mm: 15 }), assets, NOW + 100)]);
+  assert.ok(kept.filter(({ simulated }) => !simulated).includes(real));
+});
+
 test("a simulated packet always passes the webhook's checks and visits another tank", () => {
   const assets = createAssets();
   const assessments = assets.map((asset) => assessAsset(asset, 3));
@@ -168,7 +177,8 @@ test("a simulated packet always passes the webhook's checks and visits another t
   }
 });
 
-test("the live stream catches up after a disconnection and ignores readings typed by people", async () => {
+test("the live stream is live only once the database stream starts, and catches up after a disconnection", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
   const { client } = fakeDatabase();
   const from = client.from;
   const saved = { ...row({ id: "a" }), assets: { code: "TK-310" } };
@@ -182,22 +192,33 @@ test("the live stream catches up after a disconnection and ignores readings type
     realtime: { setAuth: async () => {} },
     removeChannel: () => { listeners.removed = true; },
     channel: () => ({
-      on(_, __, listener) { listeners.insert = listener; return this; },
+      on(type, _, listener) { listeners[type] = listener; return this; },
       subscribe(listener) { listeners.status = listener; return this; },
     }),
   });
   const seen = [], states = [];
   const stop = followTelemetry(client, "owner-a", { onRows: (rows, live) => seen.push([rows.map(({ asset_code: code }) => code), live]), onState: (state) => states.push(state) });
   await new Promise(setImmediate);
+  const catchUp = [["TK-310", "TK-310"], false];
+  const system = (status) => listeners.system({ extension: "postgres_changes", status, message: status });
   await listeners.status("SUBSCRIBED");
-  await listeners.insert({ new: { id: "typed", received_at: null } });
-  await listeners.insert({ new: { id: "a", received_at: "2026-12-20T08:00:00Z" } });
-  await listeners.status("SUBSCRIBED");
-  assert.deepEqual(seen, [[["TK-310", "TK-310"], false], [["TK-310"], true], [["TK-310", "TK-310"], false]]);
-  assert.deepEqual(states, ["live", "live"]);
+  assert.deepEqual([seen, states], [[catchUp], []]);
+  await system("ok");
+  assert.deepEqual([seen, states], [[catchUp, catchUp], ["live"]]);
+  await listeners.postgres_changes({ new: { id: "typed", received_at: null } });
+  await listeners.postgres_changes({ new: { id: "a", received_at: "2026-12-20T08:00:00Z" } });
+  context.mock.timers.tick(5000);
+  await new Promise(setImmediate);
+  assert.deepEqual(seen.slice(2), [[["TK-310"], true], [catchUp[0], true]]);
+  await listeners.status("CHANNEL_ERROR");
+  await system("ok");
+  await system("error");
+  assert.deepEqual(states, ["live", "failed", "live", "failed"]);
   stop();
-  await listeners.insert({ new: { id: "a", received_at: "2026-12-20T08:00:00Z" } });
-  assert.equal(seen.length, 3);
+  const count = seen.length;
+  await listeners.postgres_changes({ new: { id: "a", received_at: "2026-12-20T08:00:00Z" } });
+  context.mock.timers.tick(5000);
+  assert.equal(seen.length, count);
   assert.ok(listeners.removed);
 });
 

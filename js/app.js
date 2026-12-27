@@ -439,8 +439,7 @@ function adoptAccount() {
     fieldInput("thickness").value = "";
   }
   state.field.notice = null;
-  state.account = next;
-  state.sync = null;
+  Object.assign(state, { account: next, sync: null, keys: [], newKey: null });
   if (next) {
     try { queue.claim(next.id); } catch (error) { console.error("The guest readings could not be moved to the account.", error); }
     $("auth-dialog").close();
@@ -945,7 +944,7 @@ function receivePackets(packets, present, follow = mayFollow) {
   if (!fresh.length) return;
   state.packets = keepPackets([...state.packets, ...fresh]);
   rebuildAssets();
-  const packet = present && fresh.at(-1);
+  const packet = present && fresh.reduce((newest, item) => (item.receivedAt > newest.receivedAt ? item : newest));
   if (packet && follow()) {
     lastFollow = performance.now();
     openPacket(packet);
@@ -973,7 +972,7 @@ function clearSimulated() {
 function followAccount() {
   stopFollowing?.();
   stopFollowing = null;
-  Object.assign(state, { stream: null, keys: [], newKey: null, gatewayNotice: null });
+  Object.assign(state, { stream: null, gatewayNotice: null });
   if (state.account && cloud) {
     state.stream = "connecting";
     stopFollowing = followTelemetry(cloud, state.account.id, {
@@ -985,15 +984,21 @@ function followAccount() {
   renderGateway();
 }
 
-/** Runs `change`, then reads the keys again. A failed first read stays quiet: the stream state already explains it. */
+/**
+ * Runs `change`, then reads the keys again. `change` returns the new key, null to hide the last one, or nothing to leave it.
+ * A failed first read stays quiet: the stream state already explains it.
+ */
 async function changeKeys(change, quiet = false) {
   const owner = state.account?.id;
   state.gatewayNotice = null;
   try {
     const key = await change(owner);
+    if (state.account?.id !== owner) return false;
+    // Shown before the list is read again: this is the only copy, and the next request can fail.
+    if (key !== undefined) state.newKey = key;
+    renderGateway();
     const keys = await listDeviceKeys(cloud, owner);
     if (state.account?.id !== owner) return false;
-    state.newKey = key ?? null;
     state.keys = keys;
   } catch (error) {
     if (state.account?.id !== owner) return false;
@@ -1498,6 +1503,7 @@ watchConnection((online) => {
     loadClimate();
     if (stopFollowing) followAccount();
   }
+  renderGateway();
   runSync();
 });
 startServiceWorker({

@@ -1,6 +1,6 @@
 // Offline support: the whole interface is served from the device first, and the network only refreshes it.
 // VERSION is a hash of the SHELL files. After changing any of them, run the tests: they print the new value.
-const VERSION = "c5446ae38beb";
+const VERSION = "2bef5f3aad7d";
 
 const SHELL_CACHE = `rasd-shell-${VERSION}`;
 const DATA_CACHE = "rasd-data";

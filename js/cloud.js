@@ -133,6 +133,7 @@ export const revokeDeviceKey = async (client, id) => take(await client.from("dev
 
 const ROW = "id, course_number, measured_thickness, inspection_type, has_cui, inspected_at, device_id, received_at";
 const LOG_ROWS = 30;
+const RECHECK_MS = 5 * 1000;
 const isMissing = ({ code }) => ["PGRST205", "42P01", "42703"].includes(code);
 
 /** The readings that decide the plant's state, and the newest ones for the log. They can overlap. */
@@ -154,11 +155,21 @@ const withCode = ({ assets, ...row }) => ({ ...row, asset_code: assets.code });
  * "setup" when supabase/telemetry.sql has not been run.
  */
 export function followTelemetry(client, ownerId, { onRows, onState }) {
-  let active = true, channel = null;
+  let active = true, channel = null, recheck = null;
   const deliver = (rows, live) => { if (active) onRows(rows, live); };
+  const setState = (state) => { if (active) onState(state); };
   const report = (error) => {
     console.error("The telemetry could not be read.", error);
-    if (active) onState(isMissing(error) ? "setup" : "failed");
+    setState(isMissing(error) ? "setup" : "failed");
+  };
+  const load = async (state, live = false) => {
+    if (!active) return;
+    try {
+      deliver(await loadTelemetry(client, ownerId), live);
+      if (state) setState(state);
+    } catch (error) {
+      report(error);
+    }
   };
   // A new topic each time: the client hands back the old channel while it is still closing.
   // The channel must join with the account's token, or row-level security hides every reading from it.
@@ -173,18 +184,25 @@ export function followTelemetry(client, ownerId, { onRows, onState }) {
           report(error);
         }
       })
-      .subscribe(async (status) => {
-        if (!active || status === "CLOSED") return;
-        try {
-          deliver(await loadTelemetry(client, ownerId), false);
-          if (active) onState(status === "SUBSCRIBED" ? "live" : "failed");
-        } catch (error) {
-          report(error);
-        }
+      // SUBSCRIBED only means the channel was joined. The database stream starts later and is announced here, and readings
+      // saved before that are not sent, so they are read again now and once more shortly after.
+      // Anything new in that last read has just arrived.
+      .on("system", {}, ({ extension, status, message }) => {
+        if (extension !== "postgres_changes") return;
+        clearTimeout(recheck);
+        if (status !== "ok") return report(new Error(message));
+        recheck = setTimeout(load, RECHECK_MS, null, true);
+        return load("live");
+      })
+      .subscribe((status) => {
+        if (status === "CLOSED") return;
+        if (status !== "SUBSCRIBED") setState("failed");
+        return load();
       });
   });
   return () => {
     active = false;
+    clearTimeout(recheck);
     if (channel) client.removeChannel(channel);
   };
 }
