@@ -41,6 +41,9 @@
     <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.500-3.500L3 10M3 5v5h5M4 13a8 8 0 0 0 14.500 3.500L21 14M21 19v-5h-5"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
     <symbol id="i-account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.500 20.500c1-4 4-6 7.500-6s6.500 2 7.500 6"/></symbol>
+    <symbol id="i-radar" viewBox="0 0 24 24"><path d="M12 12l6-6M12 3a9 9 0 1 0 9 9M12 7.500a4.500 4.500 0 1 0 4.500 4.500"/><circle cx="12" cy="12" r="1"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM15 9V4H4v11h5"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 20l1.300-4A8 8 0 1 1 8.500 19zM8.500 10.500h7M8.500 13.500h4.500"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.500M12 17.500v.1"/></symbol>
   </svg>
 
@@ -131,6 +134,33 @@
       </section>
 
       <section class="panel-body" data-panel="data" hidden>
+        <div class="gateway" id="gateway">
+          <h3 data-i18n="gateway.title"></h3>
+          <p class="gateway-state" id="gateway-state" role="status"></p>
+          <p class="hint" data-i18n="gateway.hint"></p>
+          <button class="button button-primary" id="ping-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-radar"/></svg><span data-i18n="gateway.ping"></span></button>
+          <p class="hint" data-i18n="gateway.pingHint"></p>
+          <label class="check"><input id="follow-packets" type="checkbox"><span data-i18n="gateway.follow"></span></label>
+          <div id="gateway-log"></div>
+          <h4 data-i18n="gateway.webhook"></h4>
+          <div class="copy-row"><code id="webhook-url" dir="ltr" tabindex="0"></code>
+            <button class="icon-button" type="button" data-copy="webhook-url" data-i18n-label="gateway.copy"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
+          <details>
+            <summary data-i18n="gateway.sample"></summary>
+            <div class="copy-row"><pre id="webhook-sample" dir="ltr" tabindex="0"></pre>
+              <button class="icon-button" type="button" data-copy="webhook-sample" data-i18n-label="gateway.copy"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
+          </details>
+          <div id="gateway-keys" hidden>
+            <h4 data-i18n="gateway.keys"></h4>
+            <p class="hint" data-i18n="gateway.keysHint"></p>
+            <div id="key-list"></div>
+            <form class="key-form" id="key-form">
+              <input name="name" maxlength="40" required autocomplete="off" dir="auto" data-i18n-placeholder="gateway.keyName" data-i18n-label="gateway.keyName">
+              <button class="button" type="submit" data-i18n="gateway.issue"></button>
+            </form>
+          </div>
+          <p class="notice" id="gateway-notice" role="status"></p>
+        </div>
         <h3 data-i18n="data.import"></h3>
         <label class="dropzone" id="dropzone">
           <input id="csv-file" type="file" accept=".csv,text/csv">
@@ -160,6 +190,7 @@
       <button type="button" data-tool="zoomOut" data-i18n-label="map.zoomOut"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
       <button type="button" data-tool="north" data-i18n-label="map.north"><svg class="icon" aria-hidden="true"><use href="#i-north"/></svg></button>
       <button type="button" data-tool="home" data-i18n-label="map.home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg></button>
+      <button type="button" data-tool="ping" data-i18n-label="gateway.pingShort"><svg class="icon" aria-hidden="true"><use href="#i-radar"/></svg></button>
       <button type="button" data-tool="basemap" id="basemap-button"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg></button>
     </div>
 
@@ -174,6 +205,7 @@
     <div class="map-notes">
       <p class="demo-badge glass" data-i18n="demo.badge"></p>
       <div id="map-attribution"></div>
+      <div class="telemetry-card" id="telemetry-card" role="status"></div>
     </div>
   </div>
 

@@ -11,6 +11,9 @@ const LABEL_MIN_ZOOM = 14.6;
 const PIPE_LABEL_MIN_ZOOM = 16.2;
 const METRES_PER_PIXEL_Z0 = 78271.517;
 const PIPE_EXAGGERATION = 2.6;
+const PULSE_MS = 7000;
+const PULSE_FRAME_MS = 33;
+const RADAR_COLOR = "#7df0dc";
 const CLICKABLE = ["pipes-3d", "shell-courses-3d", "cui-patches-3d"];
 
 const SKY = {
@@ -196,6 +199,27 @@ function cuiAnchor(asset, index) {
   return { at: [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2], altitude: asset.elevation + 1, drop: 16 };
 }
 
+/** Radar above an asset, `time` seconds after a reading arrived: rising rings, a sweep, and a band on the measured spot. */
+function radarFeatures(asset, index, color, time) {
+  const { at, altitude } = asset.kind === "tank" ? { at: asset.at, altitude: asset.height + 2.5 } : { ...cuiAnchor(asset, index), altitude: asset.elevation + 3 };
+  const radius = asset.kind === "tank" ? asset.diameter / 2 : 9;
+  const solid = (rings, base, height, tint = color) => polygon(rings, { base, height, color: tint });
+  const rings = [0, 1, 2].map((offset) => {
+    const phase = (time / 2.1 + offset / 3) % 1;
+    const outer = radius * (0.35 + 1.75 * phase), width = Math.max(0.35, radius * 0.24 * (1 - phase));
+    const base = altitude + phase * 7;
+    return solid([circle(at, outer), circle(at, outer - width).reverse()], base, base + 0.25 + 1.1 * (1 - phase));
+  });
+  const sweep = solid([sector(at, 0.3, radius * 1.45, -time * 150, 13)], altitude - 0.5, altitude - 0.1, RADAR_COLOR);
+  const swell = 1.2 + 0.7 * Math.sin(time * 5);
+  if (asset.kind === "tank") {
+    const base = index * asset.courseHeight;
+    return collection([...rings, sweep, solid([circle(at, radius + 0.7 + swell), circle(at, radius + 0.7).reverse()], base + 0.2, base + asset.courseHeight - 0.2)]);
+  }
+  const width = pipeWidth(asset);
+  return collection([...rings, sweep, solid([strip(asset.path[index], asset.path[index + 1], width + 1 + swell)], asset.elevation - 0.6, asset.elevation - 0.2)]);
+}
+
 /** Creates the twin, or returns null when MapLibre or WebGL is unavailable. */
 export function createTwin({ container, overlay, attribution, assets, onSelect, onRegion, onHover }) {
   if (typeof maplibregl === "undefined") return null;
@@ -214,7 +238,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
   attribution.append(new maplibregl.AttributionControl({ compact: false }).onAdd(map));
 
   let assessments = [], colorMode = "status", selected = null, padding = { top: 0, right: 0, bottom: 0, left: 0 };
-  let tags = [], hotspots = [], flight = null;
+  let tags = [], hotspots = [], flight = null, pulseFrame = null;
   const markers = new Map();
 
   const addExtrusion = (id, source, paint = {}) => map.addLayer({
@@ -238,6 +262,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
     map.addSource("courses", { type: "geojson", data: data.courses });
     map.addSource("pipes", { type: "geojson", data: data.pipes });
     map.addSource("patches", { type: "geojson", data: data.patches });
+    map.addSource("radar", { type: "geojson", data: collection([]) });
     map.addSource("selection", { type: "geojson", data: selectionFeatures(selected) });
 
     map.addLayer({ id: "ground", type: "fill", source: "ground", minzoom: 12, paint: { "fill-color": ["get", "color"], "fill-opacity": 0.82 } });
@@ -246,6 +271,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
     addExtrusion("pipes-3d", "pipes");
     addExtrusion("shell-courses-3d", "courses");
     addExtrusion("cui-patches-3d", "patches");
+    addExtrusion("radar-3d", "radar", { "fill-extrusion-opacity": 0.72 });
     map.addLayer(labelLayer);
   }
 
@@ -253,6 +279,25 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
     if (!map.getSource("courses")) return;
     const data = assetFeatures(assessments, colorMode);
     for (const id of ["courses", "pipes", "patches"]) map.getSource(id).setData(data[id]);
+  }
+
+  // The source is missing for a moment while the base map changes; the next frame finds it again.
+  const showRadar = (data) => map.getSource("radar")?.setData(data);
+
+  function pulse(asset, index, color) {
+    cancelAnimationFrame(pulseFrame);
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const start = performance.now();
+    let drawn = -Infinity;
+    const frame = (now) => {
+      if (now - start >= PULSE_MS) return showRadar(collection([]));
+      if (now - drawn >= (still ? 500 : PULSE_FRAME_MS)) {
+        drawn = now;
+        showRadar(radarFeatures(asset, index, color, still ? 0.7 : (now - start) / 1000));
+      }
+      pulseFrame = requestAnimationFrame(frame);
+    };
+    pulseFrame = requestAnimationFrame(frame);
   }
 
   function rebuildLabels() {
@@ -377,6 +422,7 @@ export function createTwin({ container, overlay, attribution, assets, onSelect, 
       node.replaceChildren(Object.assign(document.createElement("b"), { textContent: badge }), name);
     },
     home,
+    pulse,
     focusAsset(asset) {
       const reach = asset.kind === "tank" ? asset.diameter * 3.4 : 400;
       fly(() => ({ center: toLngLat(centreOf(asset)), zoom: zoomToShow(reach) }));

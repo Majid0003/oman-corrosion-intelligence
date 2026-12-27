@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import html
 import http.client
 import json
 import math
@@ -37,6 +38,8 @@ WEATHER_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 LIVE_WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
 GITHUB_API = "https://api.github.com"
+TELEGRAM_API = "https://api.telegram.org"
+TELEGRAM_RETRY_DELAYS = (3, 10)
 USER_AGENT = "oman-corrosion-intelligence/2.0"
 RETRY_DELAYS = (5, 20, 60, 120)
 
@@ -675,6 +678,63 @@ def render_issue(location: dict[str, Any], alert: dict[str, Any], marker: str) -
     }
 
 
+def render_telegram(location: dict[str, Any], alert: dict[str, Any], issue_url: str | None) -> str:
+    """The alert as Telegram HTML, in which only &, < and > are special."""
+    text = ALERT_TEXT[alert["type"]]
+    name, category = html.escape(location["location_name"]), html.escape(location["estimated_iso_9223_category"])
+    through = datetime.fromisoformat(location["assessed_through"])
+    lines = [
+        f"🚨 <b>{text['title']}</b> — {name}",
+        f"{text['measure']}: <b>{alert['value']:g} {text['unit']}</b> (حد التنبيه {alert['threshold']:g})",
+        f"الرطوبة {location['humidity_percent']:g}% • الحرارة {location['temperature_c']:g}°م • "
+        f"الرياح {location['wind_speed_kmh']:g} كم/س",
+        f"فئة التآكل المقدّرة ISO 9223: <b>{category}</b>",
+        f"حتى {through:%Y-%m-%d %H:%M} بتوقيت مسقط",
+        "",
+        "<b>الإجراءات المقترحة</b>",
+        *(f"• {action}" for action in text["actions"]),
+        "",
+    ]
+    if issue_url:
+        lines.append(f'<a href="{html.escape(issue_url)}">تذكرة الصيانة</a>')
+    lines.append("تقدير من نماذج الطقس، وليس قياساً ميدانياً.")
+    return "\n".join(lines)
+
+
+def telegram_settings() -> tuple[str, str] | None:
+    """Bot token and chat id, or None when Telegram is not set up; it is optional."""
+    token, chat_id = (os.environ.get(name, "").strip() for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"))
+    if token and chat_id:
+        return token, chat_id
+    if token or chat_id:
+        print("::warning::Telegram needs both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID; only one is set, so nothing was sent.")
+    return None
+
+
+def send_telegram(settings: tuple[str, str], text: str) -> bool:
+    """Send one message. A failure is a warning, never an error: the maintenance issue already exists."""
+    token, chat_id = settings
+    body = {"chat_id": chat_id, "text": text, "parse_mode": "HTML", "link_preview_options": {"is_disabled": True}}
+    for delay in (*TELEGRAM_RETRY_DELAYS, None):
+        try:
+            # Building the request can fail as well, when the token is malformed.
+            request = urllib.request.Request(
+                f"{TELEGRAM_API}/bot{token}/sendMessage", data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+            )
+            with urllib.request.urlopen(request, timeout=30):
+                return True
+        except urllib.error.HTTPError as error:
+            problem, retryable = f"HTTP {error.code}", error.code == 429 or error.code >= 500
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            # The address contains the token and can appear in the error text, so only the type is reported.
+            problem, retryable = type(error).__name__, isinstance(error, OSError)
+        if delay is None or not retryable:
+            print(f"::warning::The Telegram alert was not sent ({problem}).")
+            return False
+        time.sleep(delay)
+
+
 def open_maintenance_issues(status: dict[str, Any], now: datetime) -> int:
     """Open one issue per site and trigger, unless one is open or was closed recently."""
     pending = [(location, alert) for location in status["locations"] for alert in location["alerts"]]
@@ -690,12 +750,16 @@ def open_maintenance_issues(status: dict[str, Any], now: datetime) -> int:
         if issue["closed_at"] >= cutoff
     ]
     created = 0
+    telegram = telegram_settings()
     for location, alert in pending:
         marker = f"<!-- corrosion-monitor:{location['location_id']}:{alert['type']} -->"
         if any(marker in (issue["body"] or "") for issue in known):
             continue
-        _github_request(f"{GITHUB_API}/repos/{repository}/issues", token, render_issue(location, alert, marker))
+        issue = _github_request(f"{GITHUB_API}/repos/{repository}/issues", token, render_issue(location, alert, marker))
         created += 1
+        # Sent with the new issue, so the run every six hours does not repeat the same alert.
+        if telegram:
+            send_telegram(telegram, render_telegram(location, alert, issue.get("html_url")))
     return created
 
 

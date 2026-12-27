@@ -247,6 +247,59 @@ const TEXT = {
   "finance.note": ["نموذج فرز بقيم افتراضية قابلة للتعديل: احتمال بلوغ T-min بتوزيع لوغاريتمي للمعدل (σ = {spread})، ومضاعفة المعدل عند وجود CUI (×{cui})، دون خصم زمني. {rate} دولار لكل ريال.", "Screening model with editable placeholder values: probability of reaching T-min from a lognormal rate (σ = {spread}), CUI rate factor ×{cui}, undiscounted. {rate} USD per OMR."],
 
   "data.title": ["البيانات والتقارير", "Data and reports"],
+  "gateway.title": ["بوابة الروبوتات والحساسات (IoT Telemetry Gateway)", "IoT Telemetry Gateway"],
+  "gateway.hint": ["يرسل روبوت الفحص أو الحساس قراءته إلى هذا الرابط، فتُحفظ ويتحدث التوأم الرقمي فوراً.", "A crawler or sensor posts its reading to this address. It is saved and the twin updates at once."],
+  "gateway.webhook": ["رابط Webhook", "Webhook URL"],
+  "gateway.sample": ["مثال على حزمة الإرسال", "Example packet"],
+  "gateway.copy": ["نسخ", "Copy"],
+  "gateway.copied": ["نُسخ.", "Copied."],
+  "gateway.copyFailed": ["منع المتصفح النسخ. حدّد النص وانسخه يدوياً.", "The browser blocked copying. Select the text and copy it by hand."],
+  "gateway.ping": ["محاكاة إرسال لاسلكي من روبوت فحص (Live Robot Ping)", "Live Robot Ping (simulated)"],
+  "gateway.pingShort": ["محاكاة روبوت فحص", "Simulate a robot ping"],
+  "gateway.pingHint": ["قراءة وهمية على هذا الجهاز وحده، لا تُحفظ في السحابة.", "A made-up reading on this device only. It is never saved to the cloud."],
+  "gateway.follow": ["تنتقل الكاميرا إلى كل قراءة واردة", "Camera follows incoming readings"],
+  "gateway.clear": ["إزالة القراءات المحاكاة", "Remove simulated readings"],
+  "gateway.log": ["سجل البث الحي", "Live telemetry log"],
+  "gateway.logNote": ["الأوقات بتوقيت مسقط (UTC+4).", "Times are Muscat time (UTC+4)."],
+  "gateway.empty": ["لا حزم واردة بعد. جرّب زر المحاكاة.", "No packets yet. Try the simulated ping."],
+  "gateway.rul": ["المتبقي {value}", "RUL {value}"],
+  "gateway.simulated": ["محاكاة", "Simulated"],
+  "gateway.received": ["قراءة جديدة", "New reading"],
+  "gateway.state.guest": ["سجّل الدخول لاستقبال قراءات حقيقية", "Sign in to receive real readings"],
+  "gateway.state.connecting": ["يتصل بالبث الحي…", "Connecting to the live stream…"],
+  "gateway.state.live": ["البث الحي متصل", "Live stream connected"],
+  "gateway.state.offline": ["بلا إنترنت. تصل القراءات الفائتة عند عودة الاتصال", "Offline. Missed readings arrive once you reconnect"],
+  "gateway.state.failed": ["انقطع البث الحي. تتكرر المحاولة تلقائياً", "Live stream interrupted. Retrying automatically"],
+  "gateway.state.setup": ["البوابة غير مهيأة في السحابة. شغّل supabase/telemetry.sql", "The gateway is not set up in the cloud. Run supabase/telemetry.sql"],
+  "gateway.keys": ["مفاتيح الأجهزة", "Device keys"],
+  "gateway.keysHint": ["لكل جهاز مفتاح يُرسل في الترويسة x-api-key. ألغِه إن فُقد الجهاز.", "Each device sends its key in the x-api-key header. Revoke it if the device is lost."],
+  "gateway.keyName": ["اسم الجهاز، مثل crawler-07", "Device name, such as crawler-07"],
+  "gateway.issue": ["إصدار مفتاح", "Issue key"],
+  "gateway.newKey": ["انسخ المفتاح الآن، فلن يظهر مرة أخرى.", "Copy the key now. It will not be shown again."],
+  "gateway.revoke": ["إلغاء مفتاح {name}", "Revoke the key of {name}"],
+  "gateway.confirmRevoke": ["إلغاء مفتاح {name}؟ سيتوقف الجهاز عن الإرسال فوراً.", "Revoke the key of {name}? The device can no longer send readings."],
+  "gateway.keysFailed": ["تعذّر تنفيذ الطلب. تحقق من الاتصال وحاول مجدداً.", "The request failed. Check the connection and try again."],
+
+  "dispatch.button": ["إرسال أمر تدخل عبر واتساب (WhatsApp Dispatch)", "Send intervention order (WhatsApp Dispatch)"],
+  "dispatch.title": ["أمر تدخل لسلامة الأصول", "Asset integrity intervention order"],
+  "dispatch.from": ["منصة رِصد | ذكاء التآكل", "RASD | Corrosion Intelligence"],
+  "dispatch.asset": ["الأصل", "Asset"],
+  "dispatch.site": ["المنشأة", "Site"],
+  "dispatch.point": ["الموضع الحرج", "Critical location"],
+  "dispatch.status": ["الحالة", "Status"],
+  "dispatch.thickness": ["السماكة المتبقية", "Remaining thickness"],
+  "dispatch.thicknessValue": ["{current} (الأصلية {nominal}، والحد الأدنى {minimum})", "{current} (nominal {nominal}, minimum {minimum})"],
+  "dispatch.rate": ["معدل التآكل", "Corrosion rate"],
+  "dispatch.rul": ["العمر المتبقي (RUL)", "Remaining life (RUL)"],
+  "dispatch.cui": ["الرطوبة تحت العزل (CUI)", "Moisture under insulation (CUI)"],
+  "dispatch.cuiYes": ["مرصودة", "detected"],
+  "dispatch.cuiNo": ["غير مرصودة", "not detected"],
+  "dispatch.cuiBare": ["لا ينطبق، الأصل غير معزول", "not applicable, the asset is not insulated"],
+  "dispatch.inspected": ["آخر فحص", "Last inspection"],
+  "dispatch.location": ["الإحداثيات", "Coordinates"],
+  "dispatch.notice": ["بيانات أصول تجريبية وفرز أولي. يلزم اعتماد مهندس مؤهل قبل التنفيذ.", "Demo asset data and a first screening. A qualified engineer must approve before action."],
+  "dispatch.simulated": ["تنبيه: القراءة محاكاة وليست قياساً فعلياً. لا تنفّذ أي إجراء بناءً عليها.", "Warning: this reading is simulated, not a real measurement. Do not act on it."],
+
   "data.import": ["استيراد فحص ميداني CSV", "Import field inspections (CSV)"],
   "data.importHint": ["الأعمدة: asset_id وquarter وthickness_mm. واختيارياً: course وinspection_type وdate وcui_detected.", "Columns: asset_id, quarter, thickness_mm. Optional: course, inspection_type, date, cui_detected."],
   "data.choose": ["اختر ملف CSV", "Choose a CSV file"],
@@ -295,6 +348,7 @@ const TEXT = {
   "report.climate": ["التآكل الجوي في المناطق الثماني", "Atmospheric corrosion in the eight regions"],
   "report.region": ["المنطقة", "Region"],
   "report.finance": ["المخاطر المالية خلال {years} سنة", "Financial risk over {years} years"],
+  "report.simulated": ["تنبيه: يتضمن هذا التقرير قراءات محاكاة على: {tags}. أزلها من لوحة البيانات قبل اعتماده.", "Warning: this report includes simulated readings on: {tags}. Remove them in the data panel before relying on it."],
   "report.notice": ["قيم الأصول تجريبية، والمعادلات فرز أولي. يلزم اعتماد مهندس مؤهل وفق API 653 / API 570 قبل أي قرار تشغيل أو إصلاح.", "Asset values are demonstrations and the equations are a first screening. A qualified engineer must approve any operating or repair decision under API 653 / API 570."],
 };
 
@@ -321,8 +375,23 @@ export const formatDate = (value) =>
   new Date(value).toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Muscat" });
 export const formatDateTime = (value) =>
   new Date(value).toLocaleString(dateLocale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Muscat" });
+export const formatPacketTime = (value) =>
+  new Date(value).toLocaleString(dateLocale(), {
+    day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: "Asia/Muscat",
+  });
 export const formatMonth = (month, style = "short") =>
   new Date(`${month}-15T00:00:00Z`).toLocaleDateString(dateLocale(), { month: style, timeZone: "UTC" });
+
+export const lifeText = (rul) => (Number.isFinite(rul) && rul <= 50
+  ? `${formatNumber(rul, 1)} ${t("unit.years")}`
+  : t("over", { value: `50 ${t("unit.years")}` }));
+export const pointName = (asset, index) => t(asset.kind === "tank" ? "inspector.course" : "inspector.cml", { n: index + 1 });
+export const standard = (asset) => (asset.kind === "tank" ? "API 653" : "API 570");
+
+export function recommendation(asset, point) {
+  if (point.reading.cui) return t("rec.cui");
+  return t(point.status === "critical" ? `rec.critical.${asset.kind}` : `rec.${point.status}`);
+}
 
 /** English counterpart of the Arabic-only `regional_insights.json`, built from the same status figures. */
 export function englishBriefing(status, regionName) {

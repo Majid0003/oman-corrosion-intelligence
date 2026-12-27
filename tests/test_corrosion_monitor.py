@@ -1,3 +1,5 @@
+import contextlib
+import http.client
 import io
 import json
 import sys
@@ -163,7 +165,7 @@ class AlertTests(CollectTestCase):
 
         self.assertEqual(self.alerts(storm), {("sur", "salt_spray")})
 
-    def open_issues(self, known):
+    def open_issues(self, known, telegram=None):
         """Run the alert step against a fake GitHub API and return the issues it creates."""
         status, _ = self.collect(change=lambda site_id, moment: (
             {"relative_humidity_2m": 95} if site_id == "raysut" and moment > NOW - timedelta(hours=14) else {}
@@ -173,11 +175,12 @@ class AlertTests(CollectTestCase):
         def github(url, token, body=None):
             if body is not None:
                 created.append(body)
-                return {}
+                return {"html_url": "https://github.com/owner/repo/issues/7"}
             state = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["state"][0]
             return [issue for issue in known if issue["state"] == state]
 
-        environment = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "owner/repo"}
+        environment = {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "owner/repo", "TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""}
+        environment.update(telegram or {})
         with mock.patch.dict("os.environ", environment), mock.patch.object(monitor, "_github_request", github):
             monitor.open_maintenance_issues(status, NOW)
         return created
@@ -193,6 +196,51 @@ class AlertTests(CollectTestCase):
             self.assertEqual(len(created), 1)
             self.assertIn(marker, created[0]["body"])
             self.assertEqual(created[0]["labels"], ["corrosion-alert"])
+
+
+class TelegramTests(CollectTestCase):
+    open_issues = AlertTests.open_issues
+
+    SECRETS = {"TELEGRAM_BOT_TOKEN": "123:SECRET\n", "TELEGRAM_CHAT_ID": "-100200"}
+
+    def alert(self, secrets, *responses, known=()):
+        """Run the alert step against a fake Telegram; returns the issues, the requests and the printed text."""
+        output = io.StringIO()
+        with mock.patch("urllib.request.urlopen", side_effect=responses) as urlopen, mock.patch("time.sleep"), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            created = self.open_issues(list(known), secrets)
+        return created, [call.args[0] for call in urlopen.call_args_list], output.getvalue()
+
+    def test_a_new_issue_is_announced_once(self):
+        created, requests, _ = self.alert(self.SECRETS, io.BytesIO(b"{}"))
+        self.assertEqual((len(created), len(requests)), (1, 1))
+        self.assertEqual(requests[0].full_url, "https://api.telegram.org/bot123:SECRET/sendMessage")
+        body = json.loads(requests[0].data)
+        self.assertEqual(body["chat_id"], "-100200")
+        self.assertIn("ذروة رطوبة", body["text"])
+        self.assertIn("https://github.com/owner/repo/issues/7", body["text"])
+
+        still_open = {"state": "open", "body": "<!-- corrosion-monitor:raysut:humidity_peak -->", "closed_at": None}
+        self.assertEqual(self.alert(self.SECRETS, known=[still_open])[:2], ([], []))
+
+    def test_without_secrets_the_issue_is_opened_and_nothing_is_sent(self):
+        for secrets, warning in (({}, False), ({"TELEGRAM_CHAT_ID": "-100200"}, True)):
+            created, requests, output = self.alert(secrets)
+            self.assertEqual((len(created), requests), (1, []))
+            self.assertEqual("::warning::" in output, warning)
+
+    def test_a_failure_is_a_warning_that_never_shows_the_token(self):
+        refused = lambda code: urllib.error.HTTPError("https://api.telegram.org/bot123:SECRET", code, "error", {}, io.BytesIO(b"{}"))
+        for responses, attempts in (
+            ([refused(401)], 1),
+            ([refused(500), refused(429), io.BytesIO(b"{}")], 3),
+            ([OSError("bot123:SECRET unreachable")] * 3, 3),
+            ([http.client.InvalidURL("/bot123:SECRET")], 1),
+        ):
+            created, requests, output = self.alert(self.SECRETS, *responses)
+            self.assertEqual((len(created), len(requests)), (1, attempts))
+            self.assertNotIn("SECRET", output)
+            self.assertEqual("::warning::" in output, not isinstance(responses[-1], io.BytesIO))
 
 
 class RetryTests(unittest.TestCase):

@@ -47,8 +47,11 @@ jobs:
             git pull --rebase
           done
           exit 1
-      - name: Open preventive-maintenance issues
+      - name: Open preventive-maintenance issues and send Telegram alerts
         if: github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional: without these secrets the step only opens issues.
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python scripts/corrosion_monitor.py alert
