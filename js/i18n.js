@@ -1,0 +1,288 @@
+// Arabic and English interface text. Engineering symbols and units stay in Latin script in both languages.
+const TEXT = {
+  "doc.title": ["رِصد | ذكاء التآكل", "RASD | Corrosion Intelligence"],
+  "brand.name": ["رِصد", "RASD"],
+  "brand.tagline": ["ذكاء التآكل • سلطنة عُمان", "Corrosion Intelligence • Oman"],
+  "lang.switch": ["Switch to English", "التبديل إلى العربية"],
+  "skip": ["انتقل إلى شجرة الأصول", "Skip to the asset tree"],
+  "close": ["إغلاق", "Close"],
+
+  "nav.label": ["لوحات التحكم", "Control panels"],
+  "nav.assets": ["الأصول", "Assets"],
+  "nav.climate": ["المناخ", "Climate"],
+  "nav.finance": ["المخاطر", "Risk"],
+  "nav.data": ["البيانات", "Data"],
+
+  "kpi.label": ["مؤشرات المنشأة", "Plant indicators"],
+  "kpi.critical": ["حرج", "Critical"],
+  "kpi.watch": ["مراقبة", "Watch"],
+  "kpi.healthy": ["آمن", "Safe"],
+  "kpi.rul": ["أقصر عمر متبقٍ", "Shortest RUL"],
+  "kpi.alerts": ["تنبيهات مناخية", "Climate alerts"],
+  "kpi.updated": ["آخر تحديث", "Updated"],
+  "kpi.stale": ["بيانات متأخرة", "Data delayed"],
+  "kpi.noData": ["غير متاح", "Unavailable"],
+
+  "region.jump": ["انتقال سريع للمناطق", "Jump to a region"],
+  "region.oman": ["نظرة شاملة على عُمان", "Oman overview"],
+  "region.twin": ["التوأم الرقمي", "Digital twin"],
+  "map.label": ["خريطة ثلاثية الأبعاد للمنشأة", "3D plant map"],
+  "map.tools": ["أدوات الخريطة", "Map tools"],
+  "map.zoomIn": ["تكبير", "Zoom in"],
+  "map.zoomOut": ["تصغير", "Zoom out"],
+  "map.north": ["توجيه نحو الشمال", "Face north"],
+  "map.home": ["العودة إلى التوأم الرقمي", "Return to the digital twin"],
+  "map.satellite": ["الخريطة الفضائية", "Satellite map"],
+  "map.dark": ["الخريطة الداكنة", "Dark map"],
+  "map.unavailable": ["تعذّر تشغيل الخريطة ثلاثية الأبعاد. تحقق من الاتصال بالإنترنت ودعم WebGL. بقية الأدوات تعمل.", "The 3D map could not start. Check the internet connection and WebGL support. All other tools still work."],
+  "demo.badge": ["بيانات أصول تجريبية", "Demo asset data"],
+
+  "legend.status": ["الحالة", "Status"],
+  "legend.loss": ["فقد السماكة", "Wall loss"],
+  "legend.mode": ["تلوين الحلقات", "Course colouring"],
+  "legend.healthy": ["أكثر من 5 سنوات", "RUL above 5 yr"],
+  "legend.watch": ["2–5 سنوات", "RUL 2–5 yr"],
+  "legend.critical": ["أقل من سنتين أو CUI", "RUL below 2 yr or CUI"],
+  "legend.asBuilt": ["كما بُني", "As built"],
+  "legend.atMinimum": ["عند T-min", "At T-min"],
+  "status.healthy": ["آمن", "Safe"],
+  "status.watch": ["مراقبة دورية", "Watch"],
+  "status.critical": ["حرج", "Critical"],
+
+  "timeline.label": ["الشريط الزمني للفحوصات", "Inspection timeline"],
+  "timeline.play": ["تشغيل التسلسل الزمني", "Play the timeline"],
+  "timeline.pause": ["إيقاف التسلسل الزمني", "Pause the timeline"],
+  "timeline.value": ["{quarter}: {critical} حرج، {watch} مراقبة، {healthy} آمن", "{quarter}: {critical} critical, {watch} watch, {healthy} safe"],
+
+  "assets.title": ["شجرة الأصول", "Asset tree"],
+  "assets.search": ["ابحث بالاسم أو الرمز أو السبيكة", "Search name, tag or alloy"],
+  "assets.filter": ["تصفية حسب الحالة", "Filter by status"],
+  "assets.all": ["الكل", "All"],
+  "assets.none": ["لا توجد أصول مطابقة.", "No matching assets."],
+  "assets.count": ["{shown} من {total}", "{shown} of {total}"],
+  "unit.years": ["سنة", "yr"],
+  "unit.days": ["يوم", "days"],
+  "over": ["أكثر من {value}", "over {value}"],
+
+  "inspector.course": ["الحلقة {n}", "Course {n}"],
+  "inspector.cml": ["نقطة القياس CML {n}", "CML {n}"],
+  "inspector.courses": ["حلقات جدار الخزان", "Shell courses"],
+  "inspector.cmls": ["نقاط قياس السماكة", "Thickness measurement points"],
+  "inspector.governing": ["الحاكمة", "governing"],
+  "inspector.identity": ["بطاقة الهوية الهندسية", "Engineering identity"],
+  "inspector.alloy": ["السبيكة", "Alloy"],
+  "inspector.size": ["الأبعاد", "Size"],
+  "inspector.service": ["حرارة التشغيل", "Operating temperature"],
+  "inspector.insulated": ["معزول", "insulated"],
+  "inspector.bare": ["غير معزول", "uninsulated"],
+  "inspector.nominal": ["السماكة الأصلية", "Original thickness"],
+  "inspector.current": ["السماكة الحالية", "Current thickness"],
+  "inspector.minimum": ["الحد الأدنى T-min", "Minimum T-min"],
+  "inspector.inspected": ["تاريخ الفحص", "Inspected"],
+  "inspector.rate": ["معدل التآكل CR", "Corrosion rate CR"],
+  "inspector.longTerm": ["منذ التشغيل ({years} سنة)", "Since commissioning ({years} yr)"],
+  "inspector.shortTerm": ["منذ Q1: {rate}", "Since Q1: {rate}"],
+  "inspector.rul": ["العمر المتبقي RUL", "Remaining life RUL"],
+  "inspector.rulFast": ["بمعدل Q1 الأسرع: {value}", "At the faster Q1 rate: {value}"],
+  "inspector.next": ["الفحص التالي في موعد أقصاه", "Next survey no later than"],
+  "inspector.nextRule": ["نصف RUL وفق {standard}", "Half of RUL per {standard}"],
+  "inspector.salt": ["تسريع الرذاذ الملحي", "Salt-spray acceleration"],
+  "inspector.saltNote": ["ISO 9223 • ميناء صحار", "ISO 9223 • Sohar Port"],
+  "inspector.now": ["فوراً", "Immediately"],
+  "inspector.curve": ["منحنى السماكة", "Thickness curve"],
+  "inspector.chartLabel": ["السماكة من Q1 إلى Q4: {values} مم؛ الحد الأدنى {minimum} مم", "Thickness from Q1 to Q4: {values} mm; minimum {minimum} mm"],
+  "inspector.alertLine": ["حد التنبيه", "Alert"],
+  "inspector.atmosphere": ["متوسط أجواء {quarter}: رطوبة {humidity}%، كلوريد {chloride} ملغ/م²·يوم، بلل {wetness} ساعة/يوم", "{quarter} mean atmosphere: RH {humidity}%, chloride {chloride} mg/m²·day, wetness {wetness} h/day"],
+  "inspector.thermal": ["محاكاة الفحص الحراري CUI", "CUI thermal inspection simulation"],
+  "inspector.thermalWet": ["احتباس رطوبة تحت العزل", "Moisture trapped under insulation"],
+  "inspector.thermalDry": ["عزل جاف • لا بقع ساخنة", "Dry insulation • no hot spots"],
+  "inspector.thermalBare": ["سطح غير معزول • لا ينطبق CUI", "Uninsulated surface • CUI does not apply"],
+  "inspector.thermalNote": ["صورة محاكاة وليست قراءة كاميرا حرارية.", "Simulated image, not a thermal-camera reading."],
+  "inspector.action": ["التوصية", "Recommendation"],
+  "rec.cui": ["انزع العزل عند الموضع المشتبه به، وافحص السطح بصرياً وبالموجات فوق الصوتية (UT)، ثم أصلح حاجز الرطوبة.", "Strip the insulation at the suspect spot, inspect visually and by UT, then repair the moisture barrier."],
+  "rec.critical.tank": ["أجرِ تقييم صلاحية وفق API 653 / API 579 قبل استمرار التشغيل، وادرس خفض منسوب السائل أو ترقيع الحلقة.", "Assess fitness for service per API 653 / API 579 before continued operation; consider a lower fill level or a patch plate."],
+  "rec.critical.pipe": ["أجرِ تقييم صلاحية وفق API 570 / API 579 قبل استمرار التشغيل، وادرس خفض الضغط أو استبدال المقطع.", "Assess fitness for service per API 570 / API 579 before continued operation; consider derating or replacing the spool."],
+  "rec.watch": ["زِد وتيرة قياس السماكة، وراجع الطلاء والحماية الكاثودية قبل الفحص التالي.", "Measure thickness more often, and review coating and cathodic protection before the next survey."],
+  "rec.healthy": ["استمر في برنامج الفحص الدوري.", "Continue the routine inspection programme."],
+
+  "climate.title": ["ذكاء مناخي • 8 مناطق", "Climate intelligence • 8 regions"],
+  "climate.briefing": ["الملخص اليومي", "Daily briefing"],
+  "climate.findings": ["أبرز النتائج", "Key findings"],
+  "climate.actions": ["إجراءات ذات أولوية", "Priority actions"],
+  "climate.ranking": ["المناطق حسب معدل التآكل", "Regions by corrosion rate"],
+  "climate.temperature": ["الحرارة", "Temperature"],
+  "climate.humidity": ["الرطوبة", "Humidity"],
+  "climate.wind": ["الرياح", "Wind"],
+  "climate.windFrom": ["من {origin}", "from {origin}"],
+  "climate.wetness": ["زمن البلل السنوي", "Annual time of wetness"],
+  "climate.chloride": ["كلوريد 24 ساعة", "24 h chloride"],
+  "climate.ofMean": ["{value}% من المتوسط السنوي", "{value}% of the annual mean"],
+  "climate.salinity": ["مؤشر الملوحة", "Salinity index"],
+  "climate.metal": ["المعدن", "Metal"],
+  "climate.rate": ["المعدل", "Rate"],
+  "climate.range": ["المدى المحتمل", "Likely range"],
+  "climate.category": ["الفئة", "Category"],
+  "climate.carbon_steel": ["فولاذ كربوني", "Carbon steel"],
+  "climate.galvanized_steel": ["فولاذ مجلفن", "Galvanized steel"],
+  "climate.aluminum": ["ألمنيوم", "Aluminium"],
+  "climate.history": ["المتوسطات الشهرية من الأرشيف", "Monthly means from the archive"],
+  "climate.metric.chloride": ["الكلوريد", "Chloride"],
+  "climate.metric.humidity": ["الرطوبة", "Humidity"],
+  "climate.metric.wetness": ["البلل", "Wetness"],
+  "climate.fly": ["اعرض على الخريطة", "Show on the map"],
+  "climate.loading": ["جارٍ تحميل البيانات…", "Loading data…"],
+  "climate.archiveFailed": ["تعذّر تحميل الأرشيف.", "The archive could not be loaded."],
+  "climate.failed": ["تعذّر تحميل بيانات المناخ. افتح المنصة عبر خادم ويب وتحقق من مجلد data.", "Climate data could not be loaded. Serve the platform over HTTP and check the data folder."],
+  "climate.retry": ["إعادة المحاولة", "Retry"],
+  "climate.disclaimer": ["تقديرات فرز من نماذج الطقس، وليست تصنيفاً معتمداً وفق ISO 9223.", "Screening estimates from weather models, not a certified ISO 9223 classification."],
+  "alert.salt_spray": ["رذاذ ملحي حرج", "Critical salt spray"],
+  "alert.humidity_peak": ["ذروة رطوبة", "Humidity peak"],
+
+  "finance.title": ["حاسبة المخاطر المالية", "Financial risk calculator"],
+  "finance.scope": ["نطاق الحساب", "Scope"],
+  "finance.scopeAll": ["كل الأصول", "All assets"],
+  "finance.scopeSelected": ["الأصل المحدد: {tag}", "Selected asset: {tag}"],
+  "finance.region": ["أجواء الموقع", "Site atmosphere"],
+  "finance.horizon": ["الأفق الزمني", "Horizon"],
+  "finance.downtimeDays": ["أيام التوقف لكل حادث", "Downtime per failure"],
+  "finance.downtimeCost": ["كلفة يوم التوقف (ر.ع.)", "Cost per downtime day (OMR)"],
+  "finance.repairShare": ["كلفة الإصلاح من قيمة الأصل", "Repair cost, share of asset value"],
+  "finance.programCost": ["كلفة البرنامج الوقائي (ر.ع.)", "Preventive programme cost (OMR)"],
+  "finance.effectiveness": ["خفض البرنامج لمعدل التآكل", "Corrosion-rate reduction"],
+  "finance.untreated": ["الخسارة المتوقعة دون تدخل", "Expected loss without action"],
+  "finance.treated": ["الخسارة المتوقعة مع البرنامج", "Expected loss with the programme"],
+  "finance.net": ["صافي الوفر", "Net saving"],
+  "finance.roi": ["العائد على الاستثمار", "Return on investment"],
+  "finance.payback": ["سنة استرداد الكلفة", "Payback year"],
+  "finance.paybackNone": ["لا يُسترد", "Not reached"],
+  "finance.curve": ["الخسارة المتوقعة التراكمية", "Cumulative expected loss"],
+  "finance.curveLabel": ["بعد {years} سنة: {untreated} ر.ع. دون تدخل و{treated} ر.ع. مع البرنامج", "After {years} years: OMR {untreated} without action, OMR {treated} with the programme"],
+  "finance.lineUntreated": ["دون تدخل", "No action"],
+  "finance.lineTreated": ["مع البرنامج", "Programme"],
+  "finance.drivers": ["الأصول الأعلى خسارة متوقعة", "Largest expected losses"],
+  "finance.probability": ["احتمال {value}%", "{value}% probability"],
+  "finance.note": ["نموذج فرز بقيم افتراضية قابلة للتعديل: احتمال بلوغ T-min بتوزيع لوغاريتمي للمعدل (σ = {spread})، ومضاعفة المعدل عند وجود CUI (×{cui})، دون خصم زمني. {rate} دولار لكل ريال.", "Screening model with editable placeholder values: probability of reaching T-min from a lognormal rate (σ = {spread}), CUI rate factor ×{cui}, undiscounted. {rate} USD per OMR."],
+
+  "data.title": ["البيانات والتقارير", "Data and reports"],
+  "data.import": ["استيراد فحص ميداني CSV", "Import field inspections (CSV)"],
+  "data.importHint": ["الأعمدة: asset_id وquarter وthickness_mm. واختيارياً: course وinspection_type وdate وcui_detected.", "Columns: asset_id, quarter, thickness_mm. Optional: course, inspection_type, date, cui_detected."],
+  "data.choose": ["اختر ملف CSV", "Choose a CSV file"],
+  "data.drop": ["أو أفلته هنا", "or drop it here"],
+  "data.sample": ["تطبيق عينة جاهزة", "Apply the sample"],
+  "data.download": ["تنزيل العينة", "Download the sample"],
+  "data.reset": ["استعادة البيانات الأصلية", "Restore the original data"],
+  "data.imported": ["استُوردت {count} قراءة من {file}.", "Imported {count} readings from {file}."],
+  "data.sampleName": ["العينة الجاهزة", "the sample"],
+  "data.restored": ["استُعيدت بيانات العرض الأصلية.", "The original demo data is restored."],
+  "data.privacy": ["يُعالج الملف داخل متصفحك ولا يُرفع إلى أي خادم.", "The file is processed in your browser and is never uploaded."],
+  "data.report": ["التقرير التنفيذي", "Executive report"],
+  "data.reportHint": ["تقرير A4 بلغة الواجهة الحالية للربع المحدد. اختر «حفظ كملف PDF» من نافذة الطباعة.", "An A4 report in the current language for the selected quarter. Choose “Save as PDF” in the print dialog."],
+  "data.print": ["طباعة / PDF", "Print / PDF"],
+  "data.sources": ["المصادر وحدود الاستخدام", "Sources and limits"],
+  "data.sourcesText": ["الطقس وجودة الهواء من Open-Meteo (CC BY 4.0) وCopernicus CAMS. قيم الأصول وفحوصاتها ومواقعها تجريبية وليست بيانات تشغيلية.", "Weather and air quality from Open-Meteo (CC BY 4.0) and Copernicus CAMS. Asset values, inspections and locations are demonstrations, not operating data."],
+  "data.archive": ["{rows} صفاً في الأرشيف", "{rows} archive rows"],
+
+  "csvQuote": ["علامة اقتباس غير مغلقة في الملف.", "The file has an unclosed quotation mark."],
+  "csvTooLarge": ["حجم الملف يتجاوز مليون حرف.", "The file exceeds one million characters."],
+  "csvEmpty": ["الملف لا يحتوي صفوف فحص.", "The file has no inspection rows."],
+  "csvColumns": ["الأعمدة asset_id وquarter وthickness_mm مطلوبة.", "The columns asset_id, quarter and thickness_mm are required."],
+  "csvAsset": ["الصف {row}: رمز الأصل غير معروف.", "Row {row}: unknown asset."],
+  "csvPoint": ["الصف {row}: رقم الحلقة أو النقطة يجب أن يكون من 1 إلى {max}.", "Row {row}: the course or CML must be 1 to {max}."],
+  "csvQuarter": ["الصف {row}: الربع يجب أن يكون من Q1 إلى Q4.", "Row {row}: the quarter must be Q1 to Q4."],
+  "csvThickness": ["الصف {row}: السماكة يجب أن تكون أكبر من صفر ولا تتجاوز {max} مم.", "Row {row}: thickness must be above zero and at most {max} mm."],
+  "csvDate": ["الصف {row}: التاريخ غير صالح. استخدم YYYY-MM-DD بعد تاريخ التشغيل.", "Row {row}: invalid date. Use YYYY-MM-DD, after commissioning."],
+  "csvDuplicate": ["الصف {row}: قراءة مكررة للأصل والحلقة والربع.", "Row {row}: duplicate reading for the same asset, course and quarter."],
+  "csvUnreadable": ["تعذّرت قراءة الملف.", "The file could not be read."],
+
+  "report.title": ["التقرير التنفيذي لسلامة الأصول", "Asset Integrity Executive Report"],
+  "report.issued": ["تاريخ الإصدار", "Issued"],
+  "report.period": ["فترة الفحص", "Inspection period"],
+  "report.site": ["الموقع", "Site"],
+  "report.data": ["بيانات المناخ", "Climate data"],
+  "report.summary": ["الملخص", "Summary"],
+  "report.summaryText": ["من أصل {total} أصلاً: {critical} حرج، و{watch} تحت المراقبة، و{healthy} آمن. أقصر عمر متبقٍ {rul} في {tag}.", "Of {total} assets, {critical} are critical, {watch} are on watch and {healthy} are safe. The shortest remaining life is {rul}, at {tag}."],
+  "report.priority": ["الأصول الحرجة وتحت المراقبة", "Critical and watch assets"],
+  "report.asset": ["الأصل", "Asset"],
+  "report.location": ["الموضع", "Location"],
+  "report.status": ["الحالة", "Status"],
+  "report.next": ["الفحص التالي", "Next survey"],
+  "report.recommendations": ["توصيات الصيانة", "Maintenance recommendations"],
+  "report.none": ["لا توجد أصول حرجة أو تحت المراقبة.", "No critical or watch assets."],
+  "report.climate": ["التآكل الجوي في المناطق الثماني", "Atmospheric corrosion in the eight regions"],
+  "report.region": ["المنطقة", "Region"],
+  "report.finance": ["المخاطر المالية خلال {years} سنة", "Financial risk over {years} years"],
+  "report.notice": ["قيم الأصول تجريبية، والمعادلات فرز أولي. يلزم اعتماد مهندس مؤهل وفق API 653 / API 570 قبل أي قرار تشغيل أو إصلاح.", "Asset values are demonstrations and the equations are a first screening. A qualified engineer must approve any operating or repair decision under API 653 / API 570."],
+};
+
+const LANGUAGES = ["ar", "en"];
+const SEAS = { "بحر عُمان": "Sea of Oman", "بحر العرب": "Arabian Sea", "البر": "land" };
+let language = "ar";
+
+export const getLanguage = () => language;
+export const setLanguage = (next) => { language = LANGUAGES.includes(next) ? next : "ar"; };
+export const localized = (pair) => pair[language];
+export const seaName = (name) => (language === "ar" ? name : SEAS[name] ?? name);
+
+export function t(key, params = {}) {
+  const entry = TEXT[key];
+  if (!entry) throw new Error(`Missing interface text: ${key}`);
+  return entry[LANGUAGES.indexOf(language)].replace(/\{(\w+)\}/g, (_, name) => params[name]);
+}
+
+export const formatNumber = (value, digits = 0) =>
+  value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+const dateLocale = () => (language === "ar" ? "ar-OM-u-ca-gregory-nu-latn" : "en-GB");
+export const formatDate = (value) =>
+  new Date(value).toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Muscat" });
+export const formatDateTime = (value) =>
+  new Date(value).toLocaleString(dateLocale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Muscat" });
+export const formatMonth = (month, style = "short") =>
+  new Date(`${month}-15T00:00:00Z`).toLocaleDateString(dateLocale(), { month: style, timeZone: "UTC" });
+
+/** English counterpart of the Arabic-only `regional_insights.json`, built from the same status figures. */
+export function englishBriefing(status, regionName) {
+  const { metrics, by_sea: seas } = status.comparison;
+  const find = (id) => status.locations.find((item) => item.location_id === id);
+  const names = (items) => items.map((item) => regionName(item.location_id)).join(", ");
+  const worst = find(metrics.carbon_steel_um_per_year.highest.location_id);
+  const saltiest = find(metrics.chloride_24h_mg_m2_day.highest.location_id);
+  const wettest = find(metrics.annual_tow_hours.highest.location_id);
+  const alerts = status.locations.flatMap((item) => item.alerts.map((alert) => ({ ...alert, location_id: item.location_id })));
+  const hardOnZinc = status.locations.filter((item) => item.galvanized_steel_category > item.estimated_iso_9223_category);
+  const severe = status.locations.filter((item) =>
+    [item.estimated_iso_9223_category, item.galvanized_steel_category, item.aluminum_category].some((category) => category >= "C5"));
+  const saltShare = (100 * saltiest.chloride_24h_mg_m2_day) / saltiest.annual_chloride_mg_m2_day;
+  const firstAction = {
+    salt_spray: "Rinse exposed surfaces with fresh water, starting with those the rain does not reach.",
+    humidity_peak: "Check thermal insulation and its jacketing for moisture or leaks (CUI risk).",
+  };
+  return {
+    headline: `Most corrosive: ${regionName(worst.location_id)}, category ${worst.estimated_iso_9223_category}, with carbon steel losing ${formatNumber(worst.carbon_steel_um_per_year)} µm/yr. ${alerts.length ? `Critical alerts: ${alerts.length}.` : "No critical alerts."}`,
+    key_findings: [
+      `Highest salt load in the past 24 hours: ${regionName(saltiest.location_id)}, with estimated deposition of ${formatNumber(saltiest.chloride_24h_mg_m2_day)} mg/m²·day (${formatNumber(saltShare)}% of its annual mean).`,
+      `Longest annual time of wetness: ${regionName(wettest.location_id)}, at ${formatNumber(wettest.annual_tow_hours)} hours.`,
+      `Mean carbon-steel corrosion rate: ${Object.entries(seas).map(([sea, group]) => `${SEAS[sea] ?? sea} ${formatNumber(group.mean_carbon_steel_um_per_year)} µm/yr`).join(", ")}.`,
+      ...(hardOnZinc.length ? [`Galvanizing is in a more severe category than carbon steel at: ${names(hardOnZinc)}.`] : []),
+    ],
+    priority_actions: [
+      ...alerts.map((alert) => `${regionName(alert.location_id)}: ${firstAction[alert.type] ?? "Review the alert."}`),
+      ...(severe.length ? [`Check that coating and galvanizing systems suit category C5 or worse at: ${names(severe)}.`] : []),
+      `Confirm the estimates with ISO 9226 coupons and ISO 9225 chloride measurements, starting at ${regionName(worst.location_id)}.`,
+    ],
+  };
+}
+
+/** English version of the Arabic `notes` on a location. */
+export function englishNotes(location) {
+  const notes = [];
+  const outside = (label, value, low, high) => {
+    if (value < low || value > high) notes.push(`${label} (${formatNumber(value, 1)}) is outside the ISO 9223 equations (${low} to ${high}); rates use the nearest limit.`);
+  };
+  outside("Annual mean temperature", location.annual_temperature_c, -17.1, 28.7);
+  outside("Annual mean humidity", location.annual_humidity_percent, 34, 93);
+  outside("Sulphur dioxide deposition", location.annual_so2_mg_m2_day, 0.7, 150.4);
+  outside("Chloride deposition", location.annual_chloride_mg_m2_day, 0.4, 760.5);
+  if (location.location_id.startsWith("duqm")) notes.push("Model humidity at Duqm is about 9 points below airport observations; treat the rates as a lower bound.");
+  return notes;
+}

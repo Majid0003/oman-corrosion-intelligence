@@ -2,671 +2,147 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#07131d">
-  <meta name="description" content="التوأم الرقمي لإدارة سلامة الأصول ومراقبة التآكل في المناطق الصناعية العُمانية">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#071019">
+  <meta name="description" content="غرفة تحكم وتوأم رقمي ثلاثي الأبعاد لإدارة سلامة الأصول ومراقبة التآكل في المناطق الصناعية العُمانية">
   <title>رِصد | ذكاء التآكل</title>
-  <link href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css" rel="stylesheet">
-  <script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #07131d;
-      --panel: #0d1d29;
-      --raised: #122633;
-      --border: rgba(164, 193, 210, .15);
-      --muted: #91a7b5;
-      --text: #edf5f8;
-      --green: #10b981;
-      --yellow: #f59e0b;
-      --red: #ef4444;
-      font-family: Tahoma, Arial, sans-serif;
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--bg); color: var(--text); }
-    button, input { font: inherit; }
-    button { color: inherit; }
-    .app { min-height: 100vh; display: grid; grid-template-rows: auto 1fr; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 22px; background: #091923; border-bottom: 1px solid var(--border); }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand-mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(145deg, #0c8069, #145b77); font-size: 21px; }
-    .brand h1 { margin: 0; font-size: 17px; }
-    .brand p, .top-meta { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
-    .top-meta { display: flex; align-items: center; gap: 8px; margin: 0; white-space: nowrap; }
-    .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 12px #10b98188; }
-    main { min-height: 0; display: grid; grid-template-columns: 295px minmax(0, 1fr); }
-    .sidebar { z-index: 2; display: flex; flex-direction: column; gap: 17px; padding: 19px 16px; background: var(--panel); border-left: 1px solid var(--border); overflow-y: auto; }
-    .section-title { margin: 0 0 10px; color: var(--muted); font-size: 11px; font-weight: 600; }
-    .summary-card { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: #102430; }
-    .summary-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .summary-name { font-size: 13px; font-weight: 700; }
-    .badge { padding: 4px 8px; border-radius: 99px; color: #86efc4; background: #10b9811b; font-size: 10px; white-space: nowrap; }
-    .summary-caption { margin-top: 9px; color: var(--muted); font-size: 11px; line-height: 1.8; }
-    .summary-stats { display: flex; gap: 14px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
-    .summary-stats strong { display: block; font-size: 15px; }
-    .summary-stats span { color: var(--muted); font-size: 10px; }
-    .locations { display: grid; gap: 6px; }
-    .location-button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 10px; text-align: right; cursor: pointer; border: 1px solid transparent; border-radius: 9px; background: transparent; color: #c7d5dc; font-size: 11px; transition: .18s ease; }
-    .location-button:hover, .location-button[aria-current="true"] { border-color: #287a79; background: #123139; color: white; }
-    .location-button small { color: var(--muted); font-size: 9px; white-space: nowrap; }
-    .legend { display: grid; gap: 9px; }
-    .legend-row { display: flex; align-items: center; gap: 9px; color: #cad6dc; font-size: 11px; }
-    .legend-swatch { width: 10px; height: 10px; border-radius: 50%; }
-    .legend-note { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.8; }
-    .map-area { min-width: 0; min-height: 600px; position: relative; flex: 1; }
-    .map-column { min-width: 0; min-height: 600px; display: flex; flex-direction: column; }
-    #map { position: absolute; inset: 0; }
-    .map-fallback { position: absolute; z-index: 1; inset: 30% 14% auto; padding: 16px; border: 1px solid #4b7182; border-radius: 11px; background: #0b1a24ed; color: #d4e2e8; text-align: center; font-size: 12px; line-height: 1.8; }
-    .map-heading { position: absolute; z-index: 1; top: 18px; right: 18px; max-width: min(440px, calc(100% - 36px)); padding: 12px 15px; border: 1px solid var(--border); border-radius: 11px; background: #0b1a24ed; backdrop-filter: blur(10px); pointer-events: none; }
-    .map-heading strong { display: block; font-size: 13px; }
-    .map-heading span { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; }
-    .map-controls { position: absolute; z-index: 1; top: 18px; left: 18px; display: flex; flex-wrap: wrap; gap: 7px; max-width: calc(100% - 36px); }
-    .control-button { padding: 9px 11px; border: 1px solid #a4c1d244; border-radius: 8px; background: #0b1a24ef; cursor: pointer; font-size: 10px; }
-    .control-button:hover { background: #17303c; }
-    .control-button:focus-visible, .location-button:focus-visible, .drawer-close:focus-visible { outline: 2px solid #42d6ba; outline-offset: 2px; }
-    .timeline { position: absolute; z-index: 1; right: 50%; bottom: 18px; transform: translateX(50%); display: flex; align-items: center; gap: 13px; width: min(590px, calc(100% - 34px)); padding: 13px 16px; border: 1px solid var(--border); border-radius: 12px; background: #0b1a24ed; backdrop-filter: blur(10px); }
-    .timeline-label { min-width: 67px; }
-    .timeline-label strong { display: block; font-size: 12px; }
-    .timeline-label span { color: var(--muted); font-size: 10px; }
-    .timeline input { min-width: 0; flex: 1; accent-color: #25c5a1; cursor: pointer; }
-    .quarter { min-width: 27px; color: #c1d0d7; font-size: 11px; text-align: center; }
-    .asset-shortcuts { padding: 11px 14px; border-top: 1px solid var(--border); background: #091923; }
-    .asset-shortcuts h2 { margin: 0 0 8px; color: var(--muted); font-size: 10px; }
-    .asset-shortcut-list { display: flex; gap: 7px; overflow-x: auto; padding: 2px 2px 5px; }
-    .asset-shortcut { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 7px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: #102430; cursor: pointer; color: #dce8ed; font-size: 10px; white-space: nowrap; }
-    .asset-shortcut:hover { border-color: #42d6ba; background: #17303c; }
-    .asset-shortcut:focus-visible { outline: 2px solid #42d6ba; outline-offset: 2px; }
-    .asset-shortcut-swatch { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--asset-color); }
-    .disclaimer { position: absolute; z-index: 1; bottom: 85px; left: 18px; max-width: 250px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #0b1a24e8; color: #bbccd4; font-size: 9px; line-height: 1.7; }
-    .maplibregl-ctrl-group { overflow: hidden; border: 1px solid var(--border) !important; background: #102430 !important; }
-    .maplibregl-ctrl-group button { filter: invert(.85); }
-    .inspector { position: fixed; z-index: 5; top: 76px; left: 18px; display: none; width: min(390px, calc(100vw - 36px)); max-height: calc(100vh - 96px); overflow: auto; padding: 17px; border: 1px solid #315264; border-radius: 15px; background: #0b1a24f5; box-shadow: 0 18px 55px #0009; backdrop-filter: blur(16px); }
-    .inspector.open { display: block; }
-    .inspector-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
-    .inspector-head h2 { margin: 0; font-size: 15px; line-height: 1.6; }
-    .inspector-head p { margin: 3px 0 0; color: var(--muted); font-size: 10px; }
-    .drawer-close { display: grid; place-items: center; flex: 0 0 30px; width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 8px; background: #132936; cursor: pointer; font-size: 18px; }
-    .inspector-status { display: inline-block; margin: 0 0 12px; padding: 5px 9px; border-radius: 99px; font-size: 10px; }
-    .inspector-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .metric { min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 9px; background: #102430; }
-    .metric span { display: block; color: var(--muted); font-size: 9px; }
-    .metric strong { display: block; margin-top: 5px; font-size: 13px; overflow-wrap: anywhere; }
-    .metric small { display: block; margin-top: 3px; color: var(--muted); font-size: 9px; }
-    .inspector-section { margin-top: 16px; }
-    .inspector-section h3 { margin: 0 0 8px; font-size: 11px; }
-    .thickness-chart { display: block; width: 100%; height: 126px; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: #102430; }
-    .chart-label { fill: #9fb4c0; font: 9px Tahoma, Arial, sans-serif; }
-    .thermal-view { position: relative; display: grid; place-items: center; height: 125px; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: linear-gradient(110deg, #12334b 0%, #14637a 31%, #c17e39 54%, #6e3346 76%, #15273d 100%); }
-    .thermal-view::before, .thermal-view::after, .thermal-hotspot { position: absolute; content: ""; border-radius: 50%; filter: blur(10px); opacity: .85; }
-    .thermal-view::before { width: 67px; height: 48px; top: 20px; right: 20%; background: #f4d263; }
-    .thermal-view::after { width: 48px; height: 55px; bottom: 12px; left: 19%; background: #e94154; }
-    .thermal-hotspot { width: 58px; height: 37px; right: 45%; bottom: 19px; background: #57d3c2; }
-    .thermal-view.cui .thermal-hotspot { width: 78px; height: 52px; background: #30d6dc; box-shadow: 0 0 22px #42fff2; }
-    .thermal-caption { position: relative; z-index: 1; align-self: end; margin: 0 0 8px; padding: 4px 7px; border-radius: 5px; background: #08131dbd; font-size: 9px; }
-    .recommendation { margin: 12px 0 0; padding: 10px; border-right: 3px solid #39c6a7; border-radius: 7px; background: #102430; color: #d3e1e7; font-size: 10px; line-height: 1.7; }
-    .notice { min-height: 16px; margin: 7px 0 0; color: #c0d0d8; font-size: 10px; line-height: 1.6; }
-    .map-area > .notice { position: absolute; z-index: 2; top: 70px; left: 18px; max-width: min(330px, calc(100% - 36px)); padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: #0b1a24ed; }
-    .notice.error { color: #ff9e9e; }
-    .file-input { display: none; }
-    .print-report { display: none; }
-    @media (max-width: 820px) {
-      .topbar { padding: 11px 14px; }
-      .top-meta { font-size: 0; }
-      main { grid-template-columns: 1fr; grid-template-rows: minmax(530px, 70vh) auto; }
-      .sidebar { order: 2; padding: 15px; border-top: 1px solid var(--border); border-left: 0; overflow: visible; }
-      .map-area { order: 1; min-height: 530px; }
-      .asset-shortcuts { order: 2; }
-      .locations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .map-heading { top: 12px; right: 12px; max-width: 45%; }
-      .map-controls { top: 12px; left: 12px; gap: 5px; max-width: 49%; }
-      .control-button { padding: 8px; }
-      .disclaimer { bottom: 86px; left: 10px; max-width: 190px; }
-      .map-area > .notice { top: 65px; left: 10px; max-width: min(310px, calc(100% - 20px)); }
-      .timeline { bottom: 10px; gap: 8px; padding: 11px; }
-      .inspector { top: auto; bottom: 12px; left: 12px; width: min(410px, calc(100vw - 24px)); max-height: min(76vh, 700px); }
-    }
-    @media (max-width: 430px) {
-      .brand p { font-size: 10px; }
-      .topbar { gap: 6px; }
-      .brand-mark { width: 34px; height: 34px; }
-      .map-area { min-height: 560px; }
-      .map-heading { max-width: 43%; padding: 9px; }
-      .map-heading strong { font-size: 11px; }
-      .map-heading span { font-size: 9px; }
-      .map-controls { max-width: 52%; }
-      .control-button { padding: 7px 6px; font-size: 9px; }
-      .timeline { gap: 5px; padding: 9px 7px; }
-      .quarter { min-width: 21px; font-size: 9px; }
-      .timeline-label { min-width: 54px; }
-      .timeline-label strong { font-size: 10px; }
-      .timeline-label span { font-size: 9px; }
-      .disclaimer { bottom: 75px; max-width: 160px; font-size: 8px; }
-    }
-    @media print {
-      :root { color-scheme: light; }
-      body { min-width: 0; background: white; color: #14232b; font-family: Arial, sans-serif; }
-      .app { display: none !important; }
-      .print-report { display: block !important; padding: 20px 26px; direction: rtl; }
-      .print-report h1 { margin: 0 0 8px; font-size: 22px; }
-      .print-report p { color: #40535e; font-size: 11px; }
-      .print-report table { width: 100%; margin-top: 16px; border-collapse: collapse; font-size: 10px; }
-      .print-report th, .print-report td { padding: 7px; border: 1px solid #aebbc1; text-align: right; }
-      .print-report th { background: #eaf0f2; }
-      .print-report tr { break-inside: avoid; }
-      .report-note { margin-top: 16px; padding: 10px; border: 1px solid #b9c5ca; }
-    }
-  </style>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230d2a33'/%3E%3Cpath d='M8 10h16M8 16h16M8 22h16' stroke='%2364dcc4' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M18 16h6' stroke='%23e39a66' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://unpkg.com/@fontsource/ibm-plex-sans-arabic@6.0.0/400.css" integrity="sha384-YR5M5YHNNc3UZkYj87UQrTieAWW/Swna7szS5Cy4ICVHudGbrftPMX+v5BzDAN+6" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://unpkg.com/@fontsource/ibm-plex-sans-arabic@6.0.0/600.css" integrity="sha384-HzJ6XZ3tTys6r9xKwrKeT0mpsnU2ze1/BLW3nXzuV4hLJAm8GhQvCAYB3VTUZDqJ" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css" integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+  <link rel="stylesheet" href="./css/style.css">
+  <script defer src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js" integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
+  <script type="module" src="./js/app.js"></script>
 </head>
 <body>
-  <div class="app">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">◈</div>
-        <div><h1>رِصد | ذكاء التآكل</h1><p>التوأم الرقمي لإدارة سلامة الأصول الصناعية العُمانية</p></div>
-      </div>
-      <div class="top-meta"><span class="live-dot" aria-hidden="true"></span> صحار • مؤشرات الطقس <span id="weather-summary">جارٍ التحميل…</span></div>
-    </header>
-    <main>
-      <aside class="sidebar" aria-label="لوحة معلومات المناطق">
-        <section>
-          <h2 class="section-title">موقع التوأم الرقمي</h2>
-          <div class="summary-card">
-            <div class="summary-top"><span class="summary-name">ميناء صحار الصناعي</span><span class="badge">عرض تجريبي</span></div>
-            <div class="summary-caption">عشرة خزانات، أحواض احتواء وخطوط أنابيب ثلاثية الأبعاد. اختر أصلاً لفتح سجل الفحص والحسابات.</div>
-            <div class="summary-stats"><div><strong id="asset-count">10</strong><span>خزاناً</span></div><div><strong id="critical-count">—</strong><span>أصول حرجة</span></div></div>
-          </div>
-        </section>
-        <section>
-          <h2 class="section-title">انتقال سريع • المناطق الصناعية</h2>
-          <div class="locations" id="locations" aria-label="المناطق الصناعية"></div>
-        </section>
-        <section>
-          <h2 class="section-title">دليل حالة التآكل</h2>
-          <div class="legend">
-            <div class="legend-row"><span class="legend-swatch" style="background:var(--green)"></span>آمن • RUL أكثر من 5 سنوات</div>
-            <div class="legend-row"><span class="legend-swatch" style="background:var(--yellow)"></span>مراقبة دورية • من 2 إلى 5 سنوات</div>
-            <div class="legend-row"><span class="legend-swatch" style="background:var(--red)"></span>حرج • أقل من سنتين أو CUI</div>
-          </div>
-        </section>
-        <p class="legend-note">معادلات فرز أولية لدعم القرار وليست بديلاً عن تقييم مهندس التآكل أو متطلبات API أو فحص ميداني موثق.</p>
-      </aside>
-      <div class="map-column">
-        <section class="map-area" aria-label="الخريطة ثلاثية الأبعاد">
-          <div id="map" role="application" aria-label="خريطة تفاعلية للأصول الصناعية"></div>
-          <div class="map-fallback" id="map-fallback" hidden>تعذّر تحميل مكتبة الخريطة. يلزم اتصال بالإنترنت لعرض الخريطة التفاعلية؛ تبقى أدوات الفحص والتقرير متاحة.</div>
-          <div class="map-heading"><strong id="active-location">ميناء صحار الصناعي والمنطقة الحرة</strong><span>خزانات وأحواض وخطوط ثلاثية الأبعاد • إمالة 60°</span></div>
-          <div class="map-controls">
-            <button class="control-button" id="style-toggle" type="button" aria-label="التبديل بين الخريطة الداكنة والفضائية">عرض فضائي</button>
-            <button class="control-button" id="reset-view" type="button">إعادة التوسيط</button>
-            <button class="control-button" id="import-button" type="button">استيراد CSV</button>
-            <button class="control-button" id="sample-button" type="button">تحميل عينة فحص</button>
-            <button class="control-button" id="report-button" type="button">تقرير / PDF</button>
-            <input class="file-input" id="csv-file" type="file" accept=".csv,text/csv" aria-label="اختر ملف فحوصات CSV">
-          </div>
-          <p class="notice" id="import-notice" aria-live="polite"></p>
-          <div class="disclaimer">مجسمات وقراءات العرض تجريبية. معامل الرذاذ تقدير بيئي من الطقس، وليس قياس كلوريد أو تصنيف ISO 9223 ميدانياً.</div>
-          <div class="timeline" dir="rtl">
-            <div class="timeline-label"><strong>الفحص الموسمي</strong><span id="quarter-caption">الربع الأول</span></div>
-            <input id="timeline" type="range" min="0" max="3" step="1" value="0" aria-label="اختر الربع السنوي">
-            <div class="quarter" aria-hidden="true">Q1</div><div class="quarter" aria-hidden="true">Q2</div>
-            <div class="quarter" aria-hidden="true">Q3</div><div class="quarter" aria-hidden="true">Q4</div>
-          </div>
-        </section>
-        <section class="asset-shortcuts" aria-labelledby="asset-shortcuts-title">
-          <h2 id="asset-shortcuts-title">فتح بطاقة الأصل مباشرة</h2>
-          <div class="asset-shortcut-list" id="asset-shortcuts"></div>
-        </section>
-      </div>
-    </main>
-  </div>
-  <section class="inspector" id="inspector" dir="rtl" role="dialog" aria-modal="false" aria-labelledby="inspector-title">
-    <div class="inspector-head">
-      <div><h2 id="inspector-title">تفاصيل الأصل</h2><p id="inspector-subtitle">بطاقة الهوية الهندسية</p></div>
-      <button class="drawer-close" id="drawer-close" type="button" aria-label="إغلاق لوحة الأصل">×</button>
-    </div>
-    <div id="inspector-content"></div>
-  </section>
-  <section class="print-report" id="print-report" aria-label="التقرير التنفيذي"></section>
-  <script>
-    (() => {
-      "use strict";
-      const locations = [
-        { id: "sohar-port", name: "ميناء صحار الصناعي والمنطقة الحرة", short: "ميناء صحار", coordinates: [56.6186, 24.4961], zoom: 15 },
-        { id: "sohar-madayn", name: "منطقة صحار الصناعية - مدائن", short: "صحار - مدائن", coordinates: [56.6311, 24.3642], zoom: 13 },
-        { id: "duqm", name: "المنطقة الاقتصادية الخاصة بالدقم", short: "الدقم", coordinates: [57.7047, 19.6643], zoom: 12 },
-        { id: "sur", name: "المنطقة الصناعية بصور", short: "صور", coordinates: [59.5289, 22.5667], zoom: 13 },
-        { id: "rusayl", name: "منطقة الرسيل الصناعية - مدائن", short: "الرسيل", coordinates: [58.1917, 23.5686], zoom: 13 },
-        { id: "seeb", name: "السيب / مسقط الساحلية", short: "السيب / مسقط", coordinates: [58.1891, 23.6703], zoom: 12 },
-        { id: "raysut", name: "منطقة ريسوت الصناعية وميناء صلالة", short: "ريسوت / صلالة", coordinates: [53.9989, 16.9519], zoom: 13 },
-        { id: "duqm-port", name: "ميناء الدقم والحوض الجاف", short: "ميناء الدقم", coordinates: [57.7128, 19.6714], zoom: 13 }
-      ];
-      const quarters = ["الربع الأول", "الربع الثاني", "الربع الثالث", "الربع الرابع"];
-      const colors = { healthy: "#10b981", watch: "#f59e0b", critical: "#ef4444" };
-      const statusText = { healthy: "آمن", watch: "مراقبة دورية", critical: "حرج / CUI" };
-      const quarterDates = ["2026-01-18", "2026-04-16", "2026-07-14", "2026-10-12"];
-      const makeExams = (readings, types = [], cuiQuarters = []) => readings.map((thickness, index) => ({
-        thickness, type: types[index] || "UT", date: quarterDates[index], cui: cuiQuarters.includes(index),
-        recommendation: "استمرار الفحص الدوري ومقارنة القياس بنقطة الفحص المعتمدة."
-      }));
-      const assets = [
-        { id: "tank-101", name: "خزان مياه التبريد T-101", kind: "tank", coordinates: [56.6157, 24.4968], diameter: 18, height: 12, alloy: "فولاذ كربوني ASTM A36", initialThickness: 20, minimumThickness: 12.5, alertThickness: 14.5, installed: "2018-01-01", exams: makeExams([18.4, 17.8, 17.1, 15.6], ["UT", "UT", "UT", "Thermography"], [3]) },
-        { id: "tank-204", name: "خزان التخزين S-204", kind: "tank", coordinates: [56.6170, 24.4973], diameter: 24, height: 16, alloy: "فولاذ كربوني API 650", initialThickness: 23.5, minimumThickness: 15.8, alertThickness: 17, installed: "2018-01-01", exams: makeExams([21.2, 20.9, 19.8, 19.3]) },
-        { id: "tank-310", name: "خزان الفصل V-310", kind: "tank", coordinates: [56.6186, 24.4970], diameter: 14, height: 19, alloy: "فولاذ كربوني منخفض السبائك", initialThickness: 14.1, minimumThickness: 9.8, alertThickness: 11.2, installed: "2018-01-01", exams: makeExams([12.8, 12.2, 10.1, 9.6], ["Thermography", "UT", "UT", "Thermography"], [0, 3]) },
-        { id: "tank-401", name: "خزان مياه الحريق F-401", kind: "tank", coordinates: [56.6201, 24.4974], diameter: 28, height: 18, alloy: "فولاذ كربوني مطلي", initialThickness: 18, minimumThickness: 12.5, alertThickness: 14, installed: "2018-01-01", exams: makeExams([16.8, 16.2, 15.3, 14.6]) },
-        { id: "tank-502", name: "خزان المذيبات TK-502", kind: "tank", coordinates: [56.6215, 24.4967], diameter: 20, height: 15, alloy: "فولاذ كربوني مقاوم للمواد الكيميائية", initialThickness: 16.8, minimumThickness: 11.4, alertThickness: 12.8, installed: "2018-01-01", exams: makeExams([15.9, 15.3, 14.6, 13.9]) },
-        { id: "tank-610", name: "خزان المنتج TK-610", kind: "tank", coordinates: [56.6159, 24.4951], diameter: 32, height: 21, alloy: "فولاذ كربوني API 650", initialThickness: 24, minimumThickness: 16.8, alertThickness: 18, installed: "2018-01-01", exams: makeExams([23.1, 22.5, 21.3, 20.2]) },
-        { id: "tank-705", name: "خزان مياه المعالجة W-705", kind: "tank", coordinates: [56.6174, 24.4950], diameter: 16, height: 13, alloy: "فولاذ كربوني مبطن", initialThickness: 15.2, minimumThickness: 10.2, alertThickness: 11.5, installed: "2018-01-01", exams: makeExams([14.6, 14, 13.4, 12.8]) },
-        { id: "tank-808", name: "خزان التخزين TK-808", kind: "tank", coordinates: [56.6190, 24.4952], diameter: 26, height: 17, alloy: "فولاذ كربوني API 650", initialThickness: 21.4, minimumThickness: 14.5, alertThickness: 16, installed: "2018-01-01", exams: makeExams([20.1, 19.4, 18.2, 17.3]) },
-        { id: "tank-903", name: "خزان التغذية TK-903", kind: "tank", coordinates: [56.6205, 24.4952], diameter: 22, height: 14, alloy: "فولاذ كربوني ASTM A516", initialThickness: 19, minimumThickness: 13.1, alertThickness: 14.5, installed: "2018-01-01", exams: makeExams([18.3, 17.7, 16.9, 16.2]) },
-        { id: "tank-1001", name: "خزان التصدير TK-1001", kind: "tank", coordinates: [56.6218, 24.4951], diameter: 36, height: 22, alloy: "فولاذ كربوني API 650", initialThickness: 27, minimumThickness: 18, alertThickness: 20, installed: "2018-01-01", exams: makeExams([25.8, 24.4, 22.9, 21.2]) },
-        { id: "pipe-a", name: "خط مياه التبريد P-01", kind: "pipe", path: [[56.6186, 24.4970], [56.6170, 24.4973], [56.6157, 24.4968]], diameter: 0.6, height: 7, initialThickness: 9, minimumThickness: 6.2, alertThickness: 7, installed: "2018-01-01", alloy: "فولاذ كربوني ASTM A106", exams: makeExams([8.2, 7.8, 7.3, 6.4], ["UT", "UT", "UT", "Thermography"], [3]) },
-        { id: "pipe-b", name: "خط النقل الرئيسي P-02", kind: "pipe", path: [[56.6157, 24.4968], [56.6163, 24.4950], [56.6190, 24.4952], [56.6205, 24.4952]], diameter: 0.8, height: 9, initialThickness: 11.4, minimumThickness: 7.4, alertThickness: 8.4, installed: "2018-01-01", alloy: "فولاذ كربوني API 5L", exams: makeExams([10.6, 10.2, 9.7, 8.3]) },
-        { id: "pipe-c", name: "خط تغذية المنتج P-03", kind: "pipe", path: [[56.6174, 24.4950], [56.6190, 24.4952], [56.6215, 24.4967]], diameter: 0.45, height: 5, initialThickness: 6.8, minimumThickness: 4.2, alertThickness: 4.8, installed: "2018-01-01", alloy: "فولاذ كربوني ASTM A106", exams: makeExams([6.3, 6.1, 5.7, 5.2]) },
-        { id: "pipe-d", name: "خط الحريق الفرعي P-04", kind: "pipe", path: [[56.6201, 24.4974], [56.6205, 24.4952], [56.6218, 24.4951]], diameter: 0.5, height: 6, initialThickness: 8, minimumThickness: 5.2, alertThickness: 5.8, installed: "2018-01-01", alloy: "فولاذ كربوني مطلي", exams: makeExams([7.6, 7.4, 7, 6.7]) }
-      ];
-      const darkStyle = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
-      const satelliteStyle = {
-        version: 8,
-        sources: { satellite: { type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, attribution: "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics" } },
-        layers: [{ id: "satellite-base", type: "raster", source: "satellite", paint: { "raster-brightness-max": .9 } }]
-      };
-      const map = typeof maplibregl === "undefined" ? null : new maplibregl.Map({ container: "map", style: darkStyle, center: locations[0].coordinates, zoom: 16.5, pitch: 60, bearing: -18, antialias: true, maxPitch: 70 });
-      if (map) map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-left");
-      else document.getElementById("map-fallback").hidden = false;
-      if (map) {
-        map.on("style.load", addMapLayers);
-        map.on("click", (event) => {
-          const layerIds = ["asset-pipes-3d", "asset-tanks-3d"].filter((id) => map.getLayer(id));
-          if (!layerIds.length) return;
-          const feature = map.queryRenderedFeatures(event.point, { layers: layerIds })[0];
-          const asset = feature && assets.find((item) => item.id === feature.properties.assetId);
-          if (asset) openInspector(asset);
-        });
-        map.on("mousemove", (event) => {
-          const layerIds = ["asset-pipes-3d", "asset-tanks-3d"].filter((id) => map.getLayer(id));
-          map.getCanvas().style.cursor = layerIds.length && map.queryRenderedFeatures(event.point, { layers: layerIds }).length ? "pointer" : "";
-        });
-      }
-      let activeQuarter = 0;
-      let activeLocation = locations[0];
-      let selectedAsset = null;
-      let isSatellite = false;
-      let weatherByLocation = new Map();
-      let weatherRequest = 0;
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-assets" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></symbol>
+    <symbol id="i-climate" viewBox="0 0 24 24"><path d="M3 9h10.5a2.5 2.5 0 1 0-2.4-3.2M3 13h15.5a2.5 2.5 0 1 1-2.4 3.2M3 17h7.5a2 2 0 1 1-1.9 2.6"/></symbol>
+    <symbol id="i-finance" viewBox="0 0 24 24"><path d="M4 20V4M4 20h16M7.5 15.5l4-4.5 3 2.5L20 7M15.500 7H20v4.500"/></symbol>
+    <symbol id="i-data" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h5"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.200 7-11.500A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-north" viewBox="0 0 24 24"><path d="M12 3l5.500 17-5.500-4-5.500 4z"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 9.500V20h12V9.500M10 20v-5h4v5"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 12.500l9 5 9-5M3 17l9 5 9-5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7z"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.500M12 17.500v.1"/></symbol>
+  </svg>
 
-      function safeText(value) {
-        return String(value).replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
-      }
-      function currentExam(asset, quarter = activeQuarter) { return asset.exams[quarter]; }
-      function elapsedYears(asset, exam) {
-        const start = new Date(`${asset.installed}T00:00:00Z`).getTime();
-        const end = new Date(`${exam.date}T00:00:00Z`).getTime();
-        return Math.max((end - start) / (365.2425 * 24 * 60 * 60 * 1000), 1 / 365.2425);
-      }
-      function weatherForActiveLocation() { return weatherByLocation.get(activeLocation.id) || null; }
-      function weatherForAsset(asset) { return weatherByLocation.get(asset.locationId || "sohar-port") || null; }
-      function saltSprayFactor(weather) {
-        if (!weather) return 1;
-        const humidity = Math.min(100, Math.max(0, Number(weather.humidity_percent) || 0));
-        const wind = Math.min(120, Math.max(0, Number(weather.wind_speed_kmh) || 0));
-        return 1 + (humidity / 100) * (wind / 50);
-      }
-      function calculate(asset, quarter = activeQuarter) {
-        const exam = currentExam(asset, quarter);
-        const baseRate = Math.max(0, (asset.initialThickness - exam.thickness) / elapsedYears(asset, exam));
-        const factor = saltSprayFactor(weatherForAsset(asset));
-        const adjustedRate = baseRate * factor;
-        const remaining = Math.max(0, exam.thickness - asset.minimumThickness);
-        const rul = adjustedRate > 0 ? remaining / adjustedRate : Infinity;
-        const alertThreshold = asset.alertThickness || asset.minimumThickness;
-        const status = exam.cui || exam.thickness <= asset.minimumThickness || rul < 2
-          ? "critical"
-          : rul <= 5 || exam.thickness <= alertThreshold ? "watch" : "healthy";
-        return { exam, baseRate, adjustedRate, factor, rul, status, years: elapsedYears(asset, exam) };
-      }
-      function statusRecommendation(asset, result) {
-        if (result.exam.cui) return "حالة CUI مسجلة: افحص العزل ونقاط دخول الماء، وأجرِ قياس UT تأكيدياً قبل اعتماد صلاحية التشغيل.";
-        if (result.status === "critical") return `إجراء تقييم صلاحية عاجل وفق معيار ${asset.kind === "tank" ? "API 653" : "API 570"} وجدولة فحص موضعي قبل استمرار التشغيل.`;
-        if (result.status === "watch") return "رفع وتيرة قياس السمك ومراجعة الحماية السطحية خلال دورة الفحص القادمة.";
-        return "استمرار الفحص الدوري ومقارنة النتائج بخط الأساس المعتمد.";
-      }
-      function circlePolygon(center, radiusMeters) {
-        const points = [];
-        const latitudeScale = 111320;
-        const longitudeScale = latitudeScale * Math.cos(center[1] * Math.PI / 180);
-        for (let index = 0; index <= 48; index += 1) {
-          const angle = (index / 48) * Math.PI * 2;
-          points.push([center[0] + Math.cos(angle) * radiusMeters / longitudeScale, center[1] + Math.sin(angle) * radiusMeters / latitudeScale]);
-        }
-        return [points];
-      }
-      function pipePolygon(path, widthMeters) {
-        return path.slice(0, -1).map((start, index) => {
-          const end = path[index + 1];
-          const latitudeScale = 111320;
-          const longitudeScale = latitudeScale * Math.cos(start[1] * Math.PI / 180);
-          const dx = (end[0] - start[0]) * longitudeScale;
-          const dy = (end[1] - start[1]) * latitudeScale;
-          const length = Math.hypot(dx, dy) || 1;
-          const ox = -dy / length * widthMeters / longitudeScale;
-          const oy = dx / length * widthMeters / latitudeScale;
-          const ring = [[start[0] + ox, start[1] + oy], [end[0] + ox, end[1] + oy], [end[0] - ox, end[1] - oy], [start[0] - ox, start[1] - oy], [start[0] + ox, start[1] + oy]];
-          return { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ring] } };
-        });
-      }
-      function bundCollection() {
-        const groups = [
-          { id: "bund-west", tankIds: ["tank-101", "tank-204", "tank-310"] },
-          { id: "bund-east", tankIds: ["tank-401", "tank-502", "tank-1001"] },
-          { id: "bund-south", tankIds: ["tank-610", "tank-705", "tank-808", "tank-903"] }
-        ];
-        const features = groups.map((group) => {
-          const tanks = assets.filter((asset) => group.tankIds.includes(asset.id));
-          const margin = .00019;
-          const xs = tanks.map((tank) => tank.coordinates[0]);
-          const ys = tanks.map((tank) => tank.coordinates[1]);
-          const west = Math.min(...xs) - margin, east = Math.max(...xs) + margin;
-          const south = Math.min(...ys) - margin, north = Math.max(...ys) + margin;
-          const outer = [[west, south], [east, south], [east, north], [west, north], [west, south]];
-          const pad = .000035;
-          const inner = [[west + pad, south + pad], [west + pad, north - pad], [east - pad, north - pad], [east - pad, south + pad], [west + pad, south + pad]];
-          return { type: "Feature", properties: { id: group.id }, geometry: { type: "Polygon", coordinates: [outer, inner] } };
-        });
-        return { type: "FeatureCollection", features };
-      }
-      function assetCollection() {
-        const features = [];
-        for (const asset of assets) {
-          const result = calculate(asset);
-          const properties = { assetId: asset.id, name: asset.name, kind: asset.kind, status: result.status, color: colors[result.status], statusText: statusText[result.status], thickness: result.exam.thickness, cui: result.exam.cui };
-          if (asset.kind === "tank") {
-            features.push({ type: "Feature", properties: { ...properties, height: asset.height, base: 0 }, geometry: { type: "Polygon", coordinates: circlePolygon(asset.coordinates, asset.diameter / 2) } });
-          } else {
-            for (const segment of pipePolygon(asset.path, Math.max(.55, asset.diameter))) {
-              features.push({ ...segment, properties: { ...properties, height: asset.height + 1.2, base: asset.height } });
-            }
-          }
-        }
-        return { type: "FeatureCollection", features };
-      }
-      function updateMapSource() {
-        const source = map && map.getSource("industrial-assets");
-        if (source) source.setData(assetCollection());
-      }
-      function addMapLayers() {
-        if (!map) return;
-        if (!map.getSource("industrial-sites")) {
-          map.addSource("industrial-sites", { type: "geojson", data: { type: "FeatureCollection", features: locations.map((location) => ({ type: "Feature", properties: { id: location.id, name: location.short }, geometry: { type: "Point", coordinates: location.coordinates } })) } });
-        }
-        if (!map.getLayer("industrial-sites-circles")) {
-          map.addLayer({ id: "industrial-sites-circles", type: "circle", source: "industrial-sites", paint: { "circle-radius": ["case", ["==", ["get", "id"], "sohar-port"], 8, 5], "circle-color": "#42d6ba", "circle-stroke-width": 2, "circle-stroke-color": "#e8fff9" } });
-        }
-        if (!map.getSource("containment-bunds")) map.addSource("containment-bunds", { type: "geojson", data: bundCollection() });
-        if (!map.getLayer("bund-walls-3d")) {
-          map.addLayer({ id: "bund-walls-3d", type: "fill-extrusion", source: "containment-bunds", paint: { "fill-extrusion-color": "#b79a6b", "fill-extrusion-height": 2.2, "fill-extrusion-base": 0, "fill-extrusion-opacity": .75 } });
-        }
-        if (!map.getSource("industrial-assets")) map.addSource("industrial-assets", { type: "geojson", data: assetCollection() });
-        if (!map.getLayer("asset-pipes-3d")) {
-          map.addLayer({ id: "asset-pipes-3d", type: "fill-extrusion", source: "industrial-assets", filter: ["==", ["get", "kind"], "pipe"], paint: { "fill-extrusion-color": ["get", "color"], "fill-extrusion-height": ["get", "height"], "fill-extrusion-base": ["get", "base"], "fill-extrusion-opacity": .96 } });
-        }
-        if (!map.getLayer("asset-tanks-3d")) {
-          map.addLayer({ id: "asset-tanks-3d", type: "fill-extrusion", source: "industrial-assets", filter: ["==", ["get", "kind"], "tank"], paint: { "fill-extrusion-color": ["get", "color"], "fill-extrusion-height": ["get", "height"], "fill-extrusion-base": 0, "fill-extrusion-opacity": .94 } });
-        }
-      }
-      function renderAssetShortcuts() {
-        const container = document.getElementById("asset-shortcuts");
-        for (const asset of assets) {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.className = "asset-shortcut";
-          button.id = `asset-shortcut-${asset.id}`;
-          button.setAttribute("aria-label", `فتح بطاقة ${asset.name}`);
-          const swatch = document.createElement("span");
-          swatch.className = "asset-shortcut-swatch";
-          swatch.setAttribute("aria-hidden", "true");
-          const label = document.createElement("span");
-          label.textContent = asset.name;
-          button.append(swatch, label);
-          button.addEventListener("click", () => openInspector(asset));
-          container.append(button);
-        }
-      }
-      function renderLocations() {
-        const container = document.getElementById("locations");
-        for (const location of locations) {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.className = "location-button";
-          button.dataset.locationId = location.id;
-          button.innerHTML = `<span>${safeText(location.short)}</span><small>${location.coordinates[1].toFixed(4)}, ${location.coordinates[0].toFixed(4)}</small>`;
-          button.setAttribute("aria-current", String(location.id === activeLocation.id));
-          button.addEventListener("click", () => focusLocation(location));
-          container.append(button);
-        }
-      }
-      function focusLocation(location) {
-        activeLocation = location;
-        document.getElementById("active-location").textContent = location.name;
-        for (const button of document.querySelectorAll(".location-button")) button.setAttribute("aria-current", String(button.dataset.locationId === location.id));
-        if (map) map.flyTo({ center: location.coordinates, zoom: location.id === "sohar-port" ? 16.5 : location.zoom, pitch: 60, duration: 1100 });
-        loadWeather(location);
-        updateInterface();
-      }
-      function setQuarter(index) {
-        activeQuarter = Math.max(0, Math.min(3, index));
-        document.getElementById("quarter-caption").textContent = quarters[activeQuarter];
-        updateInterface();
-      }
-      function chartMarkup(asset) {
-        const values = asset.exams.map((exam) => exam.thickness);
-        const min = Math.min(asset.minimumThickness, ...values) - 1;
-        const max = Math.max(...values) + 1;
-        const y = (value) => 98 - ((value - min) / Math.max(.1, max - min)) * 72;
-        const points = values.map((value, index) => `${24 + index * 88},${y(value).toFixed(1)}`).join(" ");
-        const thresholdY = y(asset.minimumThickness).toFixed(1);
-        const dots = values.map((value, index) => `<circle cx="${24 + index * 88}" cy="${y(value).toFixed(1)}" r="${index === activeQuarter ? 5 : 3}" fill="${index === activeQuarter ? "#42d6ba" : "#eaf5f8"}"/>`).join("");
-        return `<svg class="thickness-chart" viewBox="0 0 300 120" role="img" aria-label="تغير السمك من Q1 إلى Q4 بوحدة المليمتر"><line x1="10" y1="${thresholdY}" x2="290" y2="${thresholdY}" stroke="#ef4444" stroke-dasharray="4 4"/><polyline points="${points}" fill="none" stroke="#42d6ba" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${dots}${values.map((_, index) => `<text x="${24 + index * 88}" y="115" text-anchor="middle" class="chart-label">Q${index + 1}</text>`).join("")}<text x="289" y="${Math.max(11, Number(thresholdY) - 4)}" text-anchor="end" class="chart-label">T-min</text></svg>`;
-      }
-      function renderInspector(asset) {
-        const result = calculate(asset);
-        const weather = weatherForAsset(asset);
-        const rulText = Number.isFinite(result.rul) ? `${result.rul.toFixed(1)} سنة` : "غير محدود";
-        const current = result.exam.thickness.toFixed(1);
-        const start = asset.initialThickness.toFixed(1);
-        const statusColor = colors[result.status];
-        document.getElementById("inspector-title").textContent = asset.name;
-        document.getElementById("inspector-subtitle").textContent = `${asset.kind === "tank" ? "خزان • API 653" : "خط أنابيب • API 570"} | ${quarters[activeQuarter]}`;
-        document.getElementById("inspector-content").innerHTML = `
-          <span class="inspector-status" style="background:${statusColor}22;color:${statusColor}">${statusText[result.status]}</span>
-          <div class="inspector-grid">
-            <div class="metric"><span>المادة / السبيكة</span><strong>${safeText(asset.alloy)}</strong></div>
-            <div class="metric"><span>الأبعاد الاسمية</span><strong>${asset.kind === "tank" ? `قطر ${asset.diameter}م • ارتفاع ${asset.height}م` : `قطر ${asset.diameter}م • ارتفاع ${asset.height}م`}</strong></div>
-            <div class="metric"><span>السماكة الأصلية • الحالية</span><strong>${start} • ${current} mm</strong></div>
-            <div class="metric"><span>السماكة الدنيا المسموحة T-min</span><strong>${asset.minimumThickness.toFixed(1)} mm</strong></div>
-            <div class="metric"><span>معدل التآكل CR</span><strong>${result.baseRate.toFixed(3)} mm/yr</strong><small>الأساسي • منذ ${safeText(asset.installed)}</small></div>
-            <div class="metric"><span>المعدل المعدّل بيئياً</span><strong>${result.adjustedRate.toFixed(3)} mm/yr</strong><small>بعد تطبيق معامل الطقس</small></div>
-            <div class="metric"><span>العمر التشغيلي المتبقي RUL</span><strong>${rulText}</strong><small>تقدير فرز أولي إلى T-min</small></div>
-            <div class="metric"><span>معامل الرطوبة / الرذاذ التقديري</span><strong>×${result.factor.toFixed(2)}</strong><small>${weather ? `رطوبة ${Number(weather.humidity_percent).toFixed(0)}% • رياح ${Number(weather.wind_speed_kmh).toFixed(1)} كم/س` : "بيانات الطقس غير متاحة"}</small></div>
-          </div>
-          <div class="inspector-section"><h3>منحنى تناقص السماكة • mm</h3>${chartMarkup(asset)}</div>
-          <div class="inspector-section"><h3>محاكاة حرارية تحت العزل • ${result.exam.cui ? "اشتباه رطوبة CUI" : "عرض توضيحي"}</h3>
-            <div class="thermal-view${result.exam.cui ? " cui" : ""}" role="img" aria-label="${result.exam.cui ? "محاكاة وجود رطوبة تحت العزل" : "محاكاة حرارية توضيحية وليست صورة فحص حقيقية"}"><span class="thermal-hotspot"></span><p class="thermal-caption">${result.exam.cui ? "بقعة رطوبة مشتبه بها • يلزم تحقق ميداني" : "محاكاة توضيحية • ليست صورة حرارية فعلية"}</p></div>
-          </div>
-          <p class="recommendation">${safeText(statusRecommendation(asset, result))}</p>
-          <p class="legend-note">CR = (T الأصلي − T الحالي) ÷ سنوات التشغيل. RUL = (T الحالي − T-min) ÷ CR المعدّل. معامل الرذاذ مؤشر طقس تقريبي لا يمثل قياس ترسب الكلوريد.</p>`;
-      }
-      function openInspector(asset) {
-        selectedAsset = asset;
-        renderInspector(asset);
-        document.getElementById("inspector").classList.add("open");
-        document.getElementById("drawer-close").focus();
-      }
-      function closeInspector() {
-        document.getElementById("inspector").classList.remove("open");
-        selectedAsset = null;
-      }
-      function updateInterface() {
-        updateMapSource();
-        const results = assets.map((asset) => ({ asset, result: calculate(asset) }));
-        const critical = results.filter(({ result }) => result.status === "critical").length;
-        document.getElementById("critical-count").textContent = String(critical);
-        document.getElementById("asset-count").textContent = String(assets.filter((asset) => asset.kind === "tank").length);
-        for (const { asset, result } of results) {
-          const shortcut = document.getElementById(`asset-shortcut-${asset.id}`);
-          if (shortcut) {
-            shortcut.style.setProperty("--asset-color", colors[result.status]);
-            shortcut.title = statusText[result.status];
-          }
-        }
-        if (selectedAsset) renderInspector(selectedAsset);
-      }
-      async function loadWeather(location) {
-        const request = ++weatherRequest;
-        const summary = document.getElementById("weather-summary");
-        try {
-          const response = await fetch("./data/latest_status.json", { cache: "no-store" });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const payload = await response.json();
-          const item = Array.isArray(payload.locations) && payload.locations.find((entry) => entry.location_id === location.id);
-          if (!item || !Number.isFinite(Number(item.humidity_percent)) || !Number.isFinite(Number(item.wind_speed_kmh))) throw new Error("Weather record not found");
-          weatherByLocation.set(location.id, item);
-          if (request !== weatherRequest) return;
-          summary.textContent = `• رطوبة ${Number(item.humidity_percent).toFixed(0)}% • ${item.estimated_iso_9223_category || "—"}`;
-          updateInterface();
-        } catch (error) {
-          if (request !== weatherRequest) return;
-          weatherByLocation.delete(location.id);
-          summary.textContent = "• تعذّر تحميل الطقس";
-          document.getElementById("import-notice").textContent = "تعذر تحميل data/latest_status.json؛ تستخدم الحسابات معامل بيئة محايداً.";
-          document.getElementById("import-notice").classList.add("error");
-          updateInterface();
-        }
-      }
-      function parseCsv(text) {
-        const rows = [];
-        let row = [], cell = "", quoted = false;
-        for (let index = 0; index < text.length; index += 1) {
-          const character = text[index];
-          if (character === '"' && quoted && text[index + 1] === '"') { cell += '"'; index += 1; }
-          else if (character === '"') quoted = !quoted;
-          else if (character === "," && !quoted) { row.push(cell.trim()); cell = ""; }
-          else if ((character === "\n" || character === "\r") && !quoted) {
-            if (character === "\r" && text[index + 1] === "\n") index += 1;
-            row.push(cell.trim()); cell = "";
-            if (row.some((value) => value !== "")) rows.push(row);
-            row = [];
-          } else cell += character;
-        }
-        if (quoted) throw new Error("علامة اقتباس غير مكتملة في ملف CSV.");
-        if (cell !== "" || row.length) { row.push(cell.trim()); if (row.some((value) => value !== "")) rows.push(row); }
-        if (rows.length < 2) throw new Error("الملف فارغ أو لا يحتوي صفوف فحص.");
-        return rows;
-      }
-      function importCsv(text) {
-        if (text.length > 1_000_000) throw new Error("حجم الملف يتجاوز الحد المسموح (1 ميغابايت).");
-        const rows = parseCsv(text);
-        const headers = rows.shift().map((value) => value.replace(/^\uFEFF/, "").trim().toLowerCase());
-        const column = (...names) => headers.findIndex((header) => names.includes(header));
-        const idColumn = column("asset_id", "id");
-        const quarterColumn = column("quarter", "الفصل", "الربع");
-        const thicknessColumn = column("thickness_mm", "thickness", "السماكة");
-        const dateColumn = column("date", "inspection_date", "التاريخ");
-        const typeColumn = column("inspection_type", "type", "نوع_الفحص");
-        const cuiColumn = column("cui_detected", "cui", "رطوبة_cui");
-        if ([idColumn, quarterColumn, thicknessColumn].some((index) => index < 0)) throw new Error("يلزم وجود الأعمدة: asset_id,quarter,thickness_mm.");
-        const updates = [];
-        const seen = new Set();
-        for (const [rowIndex, row] of rows.entries()) {
-          const asset = assets.find((item) => item.id === row[idColumn]);
-          const quarterMatch = String(row[quarterColumn] || "").trim().toUpperCase().match(/^Q([1-4])$/);
-          const thickness = Number(row[thicknessColumn]);
-          if (!asset) throw new Error(`معرّف أصل غير معروف في الصف ${rowIndex + 2}.`);
-          if (!quarterMatch) throw new Error(`قيمة الربع غير صالحة في الصف ${rowIndex + 2}؛ استخدم Q1 إلى Q4.`);
-          if (!Number.isFinite(thickness) || thickness <= 0 || thickness > asset.initialThickness * 1.2) throw new Error(`سماكة غير صالحة في الصف ${rowIndex + 2}.`);
-          const quarter = Number(quarterMatch[1]) - 1;
-          const key = `${asset.id}:${quarter}`;
-          if (seen.has(key)) throw new Error(`تكرار قياس للأصل والربع في الصف ${rowIndex + 2}.`);
-          seen.add(key);
-          const date = dateColumn >= 0 && row[dateColumn] ? row[dateColumn].trim() : quarterDates[quarter];
-          const parsedDate = new Date(`${date}T00:00:00Z`);
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) throw new Error(`تاريخ غير صالح في الصف ${rowIndex + 2}؛ استخدم YYYY-MM-DD.`);
-          const cuiValue = cuiColumn < 0 ? false : /^(1|true|yes|نعم)$/i.test(row[cuiColumn]);
-          updates.push({ asset, quarter, thickness, date, type: typeColumn >= 0 && row[typeColumn] ? row[typeColumn] : "UT", cui: cuiValue });
-        }
-        for (const update of updates) Object.assign(update.asset.exams[update.quarter], { thickness: update.thickness, date: update.date, type: update.type, cui: update.cui });
-        activeQuarter = updates[updates.length - 1].quarter;
-        document.getElementById("timeline").value = String(activeQuarter);
-        document.getElementById("quarter-caption").textContent = quarters[activeQuarter];
-        updateInterface();
-        return updates.length;
-      }
-      const sampleCsv = `asset_id,quarter,thickness_mm,inspection_type,date,cui_detected
-tank-101,Q4,15.6,UT,2026-10-12,false
-tank-204,Q4,19.3,UT,2026-10-14,false
-tank-310,Q4,9.6,Thermography,2026-10-16,true
-tank-401,Q4,14.6,UT,2026-10-18,false
-tank-502,Q4,13.9,UT,2026-10-20,false
-tank-610,Q4,20.2,UT,2026-10-22,false
-tank-705,Q4,12.8,UT,2026-10-24,false
-tank-808,Q4,17.3,UT,2026-10-26,false
-tank-903,Q4,16.2,UT,2026-10-28,false
-tank-1001,Q4,21.2,UT,2026-10-30,false
-pipe-a,Q4,6.4,Thermography,2026-11-01,true
-pipe-b,Q4,8.3,UT,2026-11-03,false
-pipe-c,Q4,5.2,UT,2026-11-05,false
-pipe-d,Q4,6.7,UT,2026-11-07,false`;
-      function generateReport() {
-        const criticalAssets = assets.map((asset) => ({ asset, result: calculate(asset) })).filter(({ result }) => result.status === "critical");
-        const rows = criticalAssets.map(({ asset, result }) => `<tr><td>${safeText(asset.name)}</td><td>${result.exam.thickness.toFixed(1)} mm</td><td>${result.rul.toFixed(1)} سنة</td><td>${safeText(statusRecommendation(asset, result))}</td></tr>`).join("");
-        const site = locations.find((location) => location.id === "sohar-port");
-        const weather = weatherByLocation.get(site.id);
-        document.getElementById("print-report").innerHTML = `<h1>تقرير سلامة الأصول والتآكل • ${safeText(site.name)}</h1><p>تاريخ الإصدار: ${new Date().toLocaleDateString("ar-OM")} • فترة البيانات: ${safeText(quarters[activeQuarter])} • عدد الأصول: ${assets.length}</p><p>مؤشر الطقس: ${weather ? `رطوبة ${Number(weather.humidity_percent).toFixed(0)}%، رياح ${Number(weather.wind_speed_kmh).toFixed(1)} كم/س، معامل بيئي ×${saltSprayFactor(weather).toFixed(2)}` : "بيانات الطقس غير متاحة"}</p><h2>الأصول الحرجة وتوصيات الصيانة</h2>${criticalAssets.length ? `<table><thead><tr><th>الأصل</th><th>السماكة الحالية</th><th>RUL المقدر</th><th>التوصية</th></tr></thead><tbody>${rows}</tbody></table>` : "<p>لا توجد أصول مصنفة حرجة ضمن بيانات العرض الحالية.</p>"}<div class="report-note"><strong>تنبيه هندسي:</strong> هذا التقرير مبني على بيانات تجريبية/مدخلة ومعادلات فرز أولية. معامل الرذاذ مشتق من الرطوبة والرياح وليس قياس كلوريد. يجب التحقق من بيانات الفحص، معدلات التآكل، T-min، ومتطلبات API 653/API 570 بواسطة مهندس مخول قبل قرارات التشغيل أو الإصلاح.</div>`;
-      }
-      function setNotice(message, isError = false) {
-        const notice = document.getElementById("import-notice");
-        notice.textContent = message;
-        notice.classList.toggle("error", isError);
-      }
-      renderLocations();
-      renderAssetShortcuts();
-      document.getElementById("timeline").addEventListener("input", (event) => setQuarter(Number(event.target.value)));
-      document.getElementById("style-toggle").addEventListener("click", (event) => {
-        if (!map) { setNotice("الخريطة غير متاحة دون تحميل مكتبة MapLibre؛ أدوات الفحص الأخرى تعمل.", true); return; }
-        isSatellite = !isSatellite;
-        event.currentTarget.textContent = isSatellite ? "عرض داكن" : "عرض فضائي";
-        map.setStyle(isSatellite ? satelliteStyle : darkStyle);
-      });
-      document.getElementById("reset-view").addEventListener("click", () => focusLocation(locations[0]));
-      document.getElementById("drawer-close").addEventListener("click", closeInspector);
-      document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeInspector(); });
-      document.getElementById("import-button").addEventListener("click", () => document.getElementById("csv-file").click());
-      document.getElementById("csv-file").addEventListener("change", async (event) => {
-        const file = event.target.files && event.target.files[0];
-        if (!file) return;
-        try {
-          const count = importCsv(await file.text());
-          setNotice(`تم استيراد ${count} قراءة من ${file.name} وتحديث الخريطة والحسابات.`);
-        } catch (error) {
-          setNotice(error instanceof Error ? error.message : "تعذّر استيراد الملف.", true);
-        } finally {
-          event.target.value = "";
-        }
-      });
-      document.getElementById("sample-button").addEventListener("click", () => {
-        try {
-          const count = importCsv(sampleCsv);
-          setNotice(`تم تطبيق عينة فحص توضيحية على ${count} أصلاً. هذه بيانات نموذجية وليست سجلاً ميدانياً موثقاً.`);
-        } catch (error) {
-          setNotice(error instanceof Error ? error.message : "تعذّر تحميل العينة.", true);
-        }
-      });
-      document.getElementById("report-button").addEventListener("click", () => {
-        generateReport();
-        window.print();
-      });
-      loadWeather(activeLocation);
-      updateInterface();
-    })();
-  </script>
+  <div class="app" id="app">
+    <a class="skip-link" href="#panel" data-i18n="skip"></a>
+    <main class="stage" data-i18n-label="map.label">
+      <div id="map"></div>
+      <div class="map-overlay" id="map-overlay" aria-hidden="true"></div>
+      <div class="map-tooltip glass" id="map-tooltip" hidden></div>
+      <p class="map-fallback glass" id="map-fallback" data-i18n="map.unavailable" hidden></p>
+    </main>
+
+    <header class="topbar glass">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 9h18M7 16h18M7 23h18"/><path class="brand-rust" d="M18 16h7"/></svg>
+        <div><h1 data-i18n="brand.name"></h1><p data-i18n="brand.tagline"></p></div>
+      </div>
+      <div class="region-picker">
+        <button class="region-button" id="region-button" type="button" aria-expanded="false" aria-controls="region-menu" data-i18n-title="region.jump">
+          <svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><span id="region-current"></span><svg class="icon icon-small" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+        <div class="region-menu glass" id="region-menu" hidden></div>
+      </div>
+      <dl class="kpis" id="kpis" data-i18n-label="kpi.label"></dl>
+      <button class="language-button" id="language-button" type="button" data-i18n-label="lang.switch"><span lang="ar">ع</span><span lang="en">EN</span></button>
+    </header>
+
+    <nav class="rail glass" data-i18n-label="nav.label">
+      <button type="button" data-tab="assets"><svg class="icon" aria-hidden="true"><use href="#i-assets"/></svg><span data-i18n="nav.assets"></span></button>
+      <button type="button" data-tab="climate"><svg class="icon" aria-hidden="true"><use href="#i-climate"/></svg><span data-i18n="nav.climate"></span></button>
+      <button type="button" data-tab="finance"><svg class="icon" aria-hidden="true"><use href="#i-finance"/></svg><span data-i18n="nav.finance"></span></button>
+      <button type="button" data-tab="data"><svg class="icon" aria-hidden="true"><use href="#i-data"/></svg><span data-i18n="nav.data"></span></button>
+    </nav>
+
+    <aside class="panel glass" id="panel" tabindex="-1" aria-labelledby="panel-title" hidden>
+      <div class="panel-head">
+        <h2 id="panel-title"></h2>
+        <button class="icon-button" id="panel-close" type="button" data-i18n-label="close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+
+      <section class="panel-body" data-panel="assets" hidden>
+        <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="asset-search" type="search" autocomplete="off" data-i18n-placeholder="assets.search" data-i18n-label="assets.search"></label>
+        <div class="chips" id="asset-filters" role="group" data-i18n-label="assets.filter"></div>
+        <div class="tree" id="asset-tree"></div>
+      </section>
+
+      <section class="panel-body" data-panel="climate" hidden><div id="climate"></div></section>
+
+      <section class="panel-body" data-panel="finance" hidden>
+        <div class="results" id="finance-results" aria-live="polite"></div>
+        <form class="fields" id="finance-form">
+          <label class="field"><span data-i18n="finance.scope"></span><select name="scope"></select></label>
+          <label class="field"><span data-i18n="finance.region"></span><select name="region"></select></label>
+          <label class="field field-range"><span data-i18n="finance.horizon"></span><output></output><input name="horizon" type="range" min="1" max="20" value="10" data-unit="years"></label>
+          <label class="field field-range"><span data-i18n="finance.repairShare"></span><output></output><input name="repairShare" type="range" min="5" max="100" step="5" value="35" data-unit="percent"></label>
+          <label class="field field-range"><span data-i18n="finance.effectiveness"></span><output></output><input name="effectiveness" type="range" min="0" max="95" step="5" value="70" data-unit="percent"></label>
+          <label class="field field-range"><span data-i18n="finance.downtimeDays"></span><output></output><input name="downtimeDays" type="range" min="0" max="60" value="14" data-unit="days"></label>
+          <label class="field"><span data-i18n="finance.downtimeCost"></span><input name="downtimeCost" type="number" inputmode="numeric" min="0" max="10000000" step="1000" value="25000"></label>
+          <label class="field"><span data-i18n="finance.programCost"></span><input name="programCost" type="number" inputmode="numeric" min="0" max="100000000" step="10000" value="900000"></label>
+        </form>
+        <div id="finance-detail"></div>
+      </section>
+
+      <section class="panel-body" data-panel="data" hidden>
+        <h3 data-i18n="data.import"></h3>
+        <label class="dropzone" id="dropzone">
+          <input id="csv-file" type="file" accept=".csv,text/csv">
+          <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><b data-i18n="data.choose"></b><span data-i18n="data.drop"></span>
+        </label>
+        <p class="hint" data-i18n="data.importHint"></p>
+        <div class="button-row">
+          <button class="button" id="sample-button" type="button" data-i18n="data.sample"></button>
+          <a class="button" id="sample-download" download="inspection-sample.csv" data-i18n="data.download"></a>
+          <button class="button" id="reset-button" type="button" data-i18n="data.reset" hidden></button>
+        </div>
+        <p class="notice" id="import-notice" role="status"></p>
+        <p class="hint" data-i18n="data.privacy"></p>
+        <h3 data-i18n="data.report"></h3>
+        <p class="hint" data-i18n="data.reportHint"></p>
+        <button class="button button-primary" id="report-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-print"/></svg><span data-i18n="data.print"></span></button>
+        <h3 data-i18n="data.sources"></h3>
+        <p class="hint" data-i18n="data.sourcesText"></p>
+        <p class="hint" id="archive-size"></p>
+      </section>
+    </aside>
+
+    <aside class="inspector glass" id="inspector" tabindex="-1" aria-labelledby="inspector-title" hidden></aside>
+
+    <div class="map-tools glass" role="group" data-i18n-label="map.tools">
+      <button type="button" data-tool="zoomIn" data-i18n-label="map.zoomIn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      <button type="button" data-tool="zoomOut" data-i18n-label="map.zoomOut"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+      <button type="button" data-tool="north" data-i18n-label="map.north"><svg class="icon" aria-hidden="true"><use href="#i-north"/></svg></button>
+      <button type="button" data-tool="home" data-i18n-label="map.home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg></button>
+      <button type="button" data-tool="basemap" id="basemap-button"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg></button>
+    </div>
+
+    <section class="timeline glass" data-i18n-label="timeline.label">
+      <button class="icon-button" id="play-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+      <div class="timeline-track">
+        <div class="timeline-bars" id="timeline-bars" aria-hidden="true"></div>
+        <input id="timeline" type="range" min="0" max="3" step="1" value="3" data-i18n-label="timeline.label">
+      </div>
+      <div class="legend" id="legend"></div>
+    </section>
+    <div class="map-notes">
+      <p class="demo-badge glass" data-i18n="demo.badge"></p>
+      <div id="map-attribution"></div>
+    </div>
+  </div>
+
+  <article class="report" id="report"></article>
 </body>
 </html>

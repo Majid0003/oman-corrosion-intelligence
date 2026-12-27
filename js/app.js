@@ -1,0 +1,872 @@
+// Control-room interface: state, data loading, and panel rendering.
+import {
+  COLORS, CsvError, MAX_CSV_CHARS, OMR_TO_USD, RISK_ASSUMPTIONS, assessAsset, bySeverity, countByStatus, financialRisk,
+  readInspections, remainingLife, saltAcceleration, summarizeArchive, thermalField,
+} from "./engineering.js";
+import { AREAS, HOME_REGION, INSPECTION_DATES, REGIONS, SAMPLE_CSV, applyInspections, createAssets } from "./plant.js";
+import {
+  englishBriefing, englishNotes, formatDate, formatDateTime, formatMonth, formatNumber, getLanguage, localized, seaName, setLanguage, t,
+} from "./i18n.js";
+import { HEAT_GRADIENT, createTwin, wallLossColor } from "./twin3d.js";
+
+const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
+const STATUSES = ["critical", "watch", "healthy"];
+const TABS = { assets: "assets.title", climate: "climate.title", finance: "finance.title", data: "data.title" };
+const ARCHIVE_METRICS = { chloride: "mg/m²·day", humidity: "%", wetness: "h/day" };
+const METALS = [
+  ["carbon_steel", "estimated_iso_9223_category"],
+  ["galvanized_steel", "galvanized_steel_category"],
+  ["aluminum", "aluminum_category"],
+];
+const LANGUAGE_KEY = "rasd-language";
+const STALE_AFTER_MS = 13 * 60 * 60 * 1000;
+const REFRESH_MS = 30 * 60 * 1000;
+const PLAY_STEP_MS = 1400;
+const DEFAULT_AMBIENT_C = 30;
+const compactLayout = matchMedia("(max-width: 820px)");
+const singlePanelLayout = matchMedia("(max-width: 1120px)");
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  assets: createAssets(), quarter: 3, selected: null, tab: compactLayout.matches ? null : "assets", region: HOME_REGION,
+  query: "", filter: null, basemap: "dark", colorMode: "status", metric: "chloride", imported: false, notice: null,
+  status: null, insights: null, dataFailed: false, archive: null, archiveFailed: false,
+};
+let assessments = [];
+let twin = null;
+let playTimer = null;
+
+// ---------------------------------------------------------------- Markup helpers
+
+class Markup {
+  constructor(text) { this.text = text; }
+  toString() { return this.text; }
+}
+const escapeText = (value) => String(value).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+function toMarkup(value) {
+  if (value instanceof Markup) return value.text;
+  if (Array.isArray(value)) return value.map(toMarkup).join("");
+  return value === null || value === undefined || value === false ? "" : escapeText(value);
+}
+/** Template tag that escapes every interpolated value unless it is itself `html` output. */
+const html = (strings, ...values) =>
+  new Markup(strings.reduce((text, part, index) => text + toMarkup(values[index - 1]) + part));
+
+/** Replaces an element's content while keeping keyboard focus and open/closed sections. */
+function show(element, markup) {
+  const focused = element.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const closed = new Set([...element.querySelectorAll("details[data-key]:not([open])")].map((node) => node.dataset.key));
+  element.innerHTML = markup.text;
+  for (const node of element.querySelectorAll("details[data-key]")) if (closed.has(node.dataset.key)) node.open = false;
+  if (focused) element.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+const icon = (name) => html`<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const measure = (value, unit, digits = 0) => html`<bdi class="measure" dir="ltr">${formatNumber(value, digits)} <small>${unit}</small></bdi>`;
+const life = (rul) => (Number.isFinite(rul) && rul <= 50
+  ? `${formatNumber(rul, 1)} ${t("unit.years")}`
+  : t("over", { value: `50 ${t("unit.years")}` }));
+const statusChip = (status) => html`<span class="chip-status" style="--status:${COLORS[status]}">${t(`status.${status}`)}</span>`;
+const categoryBadge = (category) => html`<span class="category" data-category="${category}">${category}</span>`;
+const region = (id) => REGIONS.find((item) => item.id === id);
+const regionName = (id) => localized(region(id).name);
+const climateAt = (id) => state.status?.locations.find((item) => item.location_id === id) ?? null;
+const assessmentOf = (id) => assessments.find((item) => item.asset.id === id);
+const pointName = (asset, index) => t(asset.kind === "tank" ? "inspector.course" : "inspector.cml", { n: index + 1 });
+const standard = (asset) => (asset.kind === "tank" ? "API 653" : "API 570");
+const pointColor = (point) => (state.colorMode === "loss"
+  ? wallLossColor((point.nominal - point.reading.thickness) / (point.nominal - point.minimum))
+  : COLORS[point.status]);
+
+function recommendation(asset, point) {
+  if (point.reading.cui) return t("rec.cui");
+  return t(point.status === "critical" ? `rec.critical.${asset.kind}` : `rec.${point.status}`);
+}
+
+// ---------------------------------------------------------------- Header, timeline, legend
+
+function renderKpis() {
+  const counts = countByStatus(assessments);
+  const shortest = assessments.reduce((least, item) => Math.min(least, ...item.points.map((point) => point.rul)), Infinity);
+  const alerts = state.status?.locations.reduce((sum, item) => sum + item.alerts.length, 0);
+  const generated = state.status?.generated_at;
+  const stale = generated && Date.now() - Date.parse(generated) > STALE_AFTER_MS;
+  const item = (key, value, tone = "") => html`<div class="kpi ${tone}"><dt>${t(key)}</dt><dd>${value}</dd></div>`;
+  show($("kpis"), html`
+    ${STATUSES.map((status) => item(`kpi.${status}`, counts[status], `is-${status}`))}
+    ${item("kpi.rul", life(shortest))}
+    ${item("kpi.alerts", alerts ?? "—", alerts ? "is-alert" : "")}
+    ${item(stale ? "kpi.stale" : "kpi.updated", generated ? formatDateTime(generated) : t("kpi.noData"), stale ? "is-watch" : "")}`);
+}
+
+function renderRegionMenu() {
+  $("region-current").textContent = state.region ? localized(region(state.region).short) : t("region.oman");
+  show($("region-menu"), html`
+    <button type="button" data-region="" data-key="region-all" aria-current="${state.region === null}"><span>${t("region.oman")}</span></button>
+    ${REGIONS.map(({ id, name }) => {
+      const climate = climateAt(id);
+      return html`<button type="button" data-region="${id}" data-key="region-${id}" aria-current="${state.region === id}">
+        <span>${localized(name)}${id === HOME_REGION && html` <em>${t("region.twin")}</em>`}</span>${climate && categoryBadge(climate.estimated_iso_9223_category)}</button>`;
+    })}`);
+  if (twin) {
+    for (const { id, short } of REGIONS) {
+      const category = climateAt(id)?.estimated_iso_9223_category ?? "•";
+      twin.setRegionLabel(id, { title: `${regionName(id)} ${category}`, name: localized(short), badge: category });
+    }
+  }
+}
+
+function toggleRegionMenu(open) {
+  $("region-menu").hidden = !open;
+  $("region-button").setAttribute("aria-expanded", String(open));
+}
+
+function renderTimeline() {
+  show($("timeline-bars"), html`${QUARTERS.map((quarter, index) => {
+    const counts = countByStatus(state.assets.map((asset) => assessAsset(asset, index)));
+    return html`<span class="${index === state.quarter ? "is-active" : ""}"><b>${quarter}</b><i>${STATUSES.map((status) => html`<u style="flex:${counts[status]};background:${COLORS[status]}"></u>`)}</i></span>`;
+  })}`);
+  $("timeline").value = String(state.quarter);
+  $("timeline").setAttribute("aria-valuetext", t("timeline.value", { quarter: QUARTERS[state.quarter], ...countByStatus(assessments) }));
+  $("play-button").setAttribute("aria-label", t(playTimer ? "timeline.pause" : "timeline.play"));
+  $("play-button").querySelector("use").setAttribute("href", playTimer ? "#i-pause" : "#i-play");
+}
+
+function renderLegend() {
+  const loss = state.colorMode === "loss";
+  show($("legend"), html`
+    <div class="segmented" role="group" aria-label="${t("legend.mode")}">
+      ${["status", "loss"].map((mode) => html`<button type="button" data-mode="${mode}" data-key="mode-${mode}" aria-pressed="${String(state.colorMode === mode)}">${t(`legend.${mode}`)}</button>`)}
+    </div>
+    ${loss
+      ? html`<div class="legend-scale"><span>${t("legend.asBuilt")}</span><i style="background:${HEAT_GRADIENT}"></i><span>${t("legend.atMinimum")}</span></div>`
+      : html`<ul>${["healthy", "watch", "critical"].map((status) => html`<li><i style="background:${COLORS[status]}"></i>${t(`legend.${status}`)}</li>`)}</ul>`}`);
+}
+
+// ---------------------------------------------------------------- Asset tree
+
+function renderAssetTree() {
+  const counts = countByStatus(assessments);
+  show($("asset-filters"), html`
+    <button type="button" data-filter="" data-key="filter-all" aria-pressed="${String(state.filter === null)}">${t("assets.all")} <b>${assessments.length}</b></button>
+    ${STATUSES.map((status) => html`<button type="button" data-filter="${status}" data-key="filter-${status}" aria-pressed="${String(state.filter === status)}" style="--status:${COLORS[status]}"><i></i>${t(`kpi.${status}`)} <b>${counts[status]}</b></button>`)}`);
+
+  const query = state.query.trim().toLowerCase();
+  const matches = ({ asset, status }) => (!state.filter || status === state.filter)
+    && `${asset.tag} ${asset.id} ${asset.name.ar} ${asset.name.en} ${asset.material.name}`.toLowerCase().includes(query);
+  const groups = AREAS
+    .map((area) => ({ area, items: assessments.filter((item) => item.asset.area === area.id && matches(item)), total: assessments.filter((item) => item.asset.area === area.id).length }))
+    .filter(({ items }) => items.length);
+  show($("asset-tree"), groups.length
+    ? html`${groups.map(({ area, items, total }) => html`
+      <details data-key="area-${area.id}" open>
+        <summary>${icon("chevron")}<span>${localized(area.name)}</span><small>${t("assets.count", { shown: items.length, total })}</small></summary>
+        ${items.map(({ asset, points, governing, status }) => html`
+          <button type="button" class="asset-row" data-asset="${asset.id}" data-key="asset-${asset.id}" aria-current="${state.selected?.id === asset.id}">
+            <span class="mini-stack is-${asset.kind}" aria-hidden="true">${points.map((point) => html`<i style="background:${pointColor(point)}"></i>`)}</span>
+            <span class="asset-name"><b dir="ltr">${asset.tag}</b><span>${localized(asset.name)}</span></span>
+            <span class="asset-state">${statusChip(status)}<small>${points.some((point) => point.reading.cui) ? "CUI" : life(governing.rul)}</small></span>
+          </button>`)}
+      </details>`)}`
+    : html`<p class="empty">${t("assets.none")}</p>`);
+}
+
+// ---------------------------------------------------------------- Inspector
+
+function thicknessChart(asset, index) {
+  const readings = asset.points[index].readings;
+  const { minimum, alert } = assessmentOf(asset.id).points[index];
+  const values = readings.map((reading) => reading.thickness);
+  const low = Math.min(minimum, ...values), high = Math.max(alert, ...values);
+  const margin = (high - low) * 0.18 || 1;
+  const x = (quarter) => 42 + quarter * 82;
+  const y = (value) => 22 + ((high + margin - value) / (high - low + 2 * margin)) * 116;
+  const line = values.map((value, quarter) => `${x(quarter)},${y(value).toFixed(1)}`).join(" ");
+  const limit = (value, name, color) => html`
+    <line x1="24" x2="306" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}" stroke="${color}" stroke-dasharray="5 4"/>
+    <text x="312" y="${(y(value) + 3.5).toFixed(1)}" fill="${color}">${name} ${formatNumber(value, 1)}</text>`;
+  return html`<svg class="chart" viewBox="0 0 380 164" role="img" aria-label="${t("inspector.chartLabel", { values: values.join(", "), minimum: formatNumber(minimum, 1) })}">
+    <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#64dcc4" stop-opacity=".34"/><stop offset="1" stop-color="#64dcc4" stop-opacity="0"/></linearGradient></defs>
+    <polygon points="${x(0)},140 ${line} ${x(3)},140" fill="url(#fade)"/>
+    ${limit(alert, t("inspector.alertLine"), COLORS.watch)}${limit(minimum, "T-min", COLORS.critical)}
+    <polyline points="${line}" fill="none" stroke="#64dcc4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    ${values.map((value, quarter) => html`
+      <circle cx="${x(quarter)}" cy="${y(value).toFixed(1)}" r="${quarter === state.quarter ? 6 : 3.5}" fill="${readings[quarter].cui ? COLORS.critical : quarter === state.quarter ? "#eafffa" : "#64dcc4"}" stroke="#0a1822" stroke-width="2"/>
+      <text class="chart-value" x="${x(quarter)}" y="${(y(value) - 11).toFixed(1)}" text-anchor="middle">${formatNumber(value, 1)}</text>
+      <text x="${x(quarter)}" y="158" text-anchor="middle" class="${quarter === state.quarter ? "is-active" : ""}">${QUARTERS[quarter]}</text>`)}
+  </svg>`;
+}
+
+function renderInspector() {
+  const panel = $("inspector");
+  panel.hidden = !state.selected;
+  if (!state.selected) return;
+  const { asset, points, governing } = assessmentOf(state.selected.id);
+  const point = points[state.selected.point];
+  const climate = climateAt(HOME_REGION);
+  const fastRul = point.shortTermRate > point.rate ? remainingLife(point.reading.thickness, point.minimum, point.shortTermRate) : null;
+  const quarterKey = `${point.reading.date.slice(0, 4)}-${QUARTERS[state.quarter]}`;
+  const atmosphere = state.archive?.mean(HOME_REGION, quarterKey);
+  const size = asset.kind === "tank"
+    ? html`<bdi dir="ltr">Ø ${asset.diameter} × ${formatNumber(asset.height, 1)} m</bdi>`
+    : html`<bdi dir="ltr">Ø ${formatNumber(asset.outsideDiameter, 0)} mm • ${asset.pressure} MPa</bdi>`;
+  const fact = (key, value) => html`<div><dt>${t(key)}</dt><dd>${value}</dd></div>`;
+  const metric = (key, value, note) => html`<div class="metric"><span>${t(key)}</span><strong>${value}</strong><small>${note}</small></div>`;
+  const perYear = (rate) => `${formatNumber(rate, 3)} mm/yr`;
+  const scroll = panel.querySelector(".inspector-body")?.scrollTop ?? 0;
+  const sameAsset = panel.dataset.asset === asset.id;
+
+  show(panel, html`
+    <div class="panel-head">
+      <div><h2 id="inspector-title"><bdi dir="ltr">${asset.tag}</bdi> ${localized(asset.name)}</h2>
+        <p>${statusChip(point.status)} ${pointName(asset, point.index)} • ${QUARTERS[state.quarter]} • ${standard(asset)}</p></div>
+      <button class="icon-button" type="button" data-close data-key="close" aria-label="${t("close")}">${icon("close")}</button>
+    </div>
+    <div class="inspector-body">
+      <div class="metrics">
+        ${metric("inspector.rul", life(point.rul), fastRul === null ? standard(asset) : t("inspector.rulFast", { value: life(fastRul) }))}
+        ${metric("inspector.rate", measure(point.rate, "mm/yr", 3), point.shortTermRate === null
+          ? t("inspector.longTerm", { years: formatNumber(point.years, 1) })
+          : t("inspector.shortTerm", { rate: perYear(point.shortTermRate) }))}
+        ${metric("inspector.next", point.status === "critical" ? t("inspector.now") : formatDate(point.nextInspection), t("inspector.nextRule", { standard: standard(asset) }))}
+        ${metric("inspector.salt", climate ? html`<bdi dir="ltr">×${formatNumber(saltAcceleration(climate), 1)}</bdi>` : "—", t("inspector.saltNote"))}
+      </div>
+      <p class="action" style="--status:${COLORS[point.status]}"><b>${t("inspector.action")}</b>${recommendation(asset, point)}</p>
+
+      <h3>${t(asset.kind === "tank" ? "inspector.courses" : "inspector.cmls")}</h3>
+      <div class="shell is-${asset.kind}">
+        ${points.map((item) => html`<button type="button" data-point="${item.index}" data-key="point-${item.index}" aria-pressed="${String(item.index === point.index)}" style="--status:${pointColor(item)}">
+          <span>${pointName(asset, item.index)}${item.index === governing.index && html` <em>${t("inspector.governing")}</em>`}</span>
+          <span>${item.reading.cui && html`<b class="cui-flag">CUI</b>`}${measure(item.reading.thickness, "mm", 1)}</span>
+          <i style="width:${Math.max(3, Math.min(100, (100 * (item.reading.thickness - item.minimum)) / (item.nominal - item.minimum))).toFixed(0)}%"></i>
+        </button>`)}
+      </div>
+
+      <h3>${t("inspector.curve")} • ${pointName(asset, point.index)}</h3>
+      ${thicknessChart(asset, point.index)}
+      ${atmosphere && html`<p class="hint">${t("inspector.atmosphere", { quarter: QUARTERS[state.quarter], humidity: formatNumber(atmosphere.humidity), chloride: formatNumber(atmosphere.chloride), wetness: formatNumber(atmosphere.wetness, 1) })}</p>`}
+
+      <h3>${t("inspector.thermal")}</h3>
+      <figure class="thermal">
+        <canvas width="384" height="160"></canvas>
+        <figcaption><b>${t(!asset.insulated ? "inspector.thermalBare" : point.reading.cui ? "inspector.thermalWet" : "inspector.thermalDry")}</b><span>${t("inspector.thermalNote")}</span></figcaption>
+      </figure>
+
+      <h3>${t("inspector.identity")}</h3>
+      <dl class="facts">
+        ${fact("inspector.alloy", html`<bdi dir="ltr">${asset.material.name}</bdi>`)}
+        ${fact("inspector.size", size)}
+        ${fact("inspector.nominal", measure(point.nominal, "mm", 1))}
+        ${fact("inspector.current", measure(point.reading.thickness, "mm", 1))}
+        ${fact("inspector.minimum", measure(point.minimum, "mm", 1))}
+        ${fact("inspector.service", html`${measure(asset.temperature, "°C")} • ${t(asset.insulated ? "inspector.insulated" : "inspector.bare")}`)}
+        ${fact("inspector.inspected", html`${formatDate(point.reading.date)} • <bdi>${point.reading.method}</bdi>`)}
+      </dl>
+    </div>`);
+  panel.dataset.asset = asset.id;
+  panel.querySelector(".inspector-body").scrollTop = sameAsset ? scroll : 0;
+  drawThermal(panel.querySelector("canvas"), asset, point, climate?.temperature_c ?? DEFAULT_AMBIENT_C);
+}
+
+const IRON_PALETTE = [[4, 3, 26], [58, 8, 112], [150, 18, 120], [216, 62, 60], [247, 148, 30], [253, 222, 92], [255, 253, 232]];
+function ironColor(share) {
+  const position = Math.min(0.9999, Math.max(0, share)) * (IRON_PALETTE.length - 1);
+  const [a, b] = [IRON_PALETTE[Math.floor(position)], IRON_PALETTE[Math.floor(position) + 1]];
+  return a.map((channel, i) => channel + (b[i] - channel) * (position % 1));
+}
+
+function drawThermal(canvas, asset, point, ambient) {
+  const field = thermalField({ asset, index: point.index, reading: point.reading, ambient });
+  const { columns, rows, values } = field;
+  // A minimum span keeps sensor-like noise from looking like a hot spot on dry insulation.
+  const low = field.low - 1, high = Math.max(field.high, field.low + 14);
+  const source = new OffscreenCanvas(columns, rows);
+  const pixels = new ImageData(columns, rows);
+  let hottest = 0;
+  values.forEach((value, i) => {
+    if (value > values[hottest]) hottest = i;
+    pixels.data.set([...ironColor((value - low) / (high - low)), 255], i * 4);
+  });
+  source.getContext("2d").putImageData(pixels, 0, 0);
+
+  const context = canvas.getContext("2d");
+  const { width, height } = canvas;
+  const barLeft = width - 48;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(source, 0, 0, width, height);
+  context.fillStyle = "rgba(4, 10, 16, .55)";
+  context.fillRect(barLeft - 8, 0, 56, height);
+  for (let y = 0; y < height - 44; y += 1) {
+    context.fillStyle = `rgb(${ironColor(1 - y / (height - 44)).map(Math.round)})`;
+    context.fillRect(barLeft + 8, 22 + y, 14, 1);
+  }
+  context.font = "600 12px 'IBM Plex Sans Arabic', sans-serif";
+  context.fillStyle = "#fff";
+  context.direction = "ltr";
+  context.fillText(`${high.toFixed(0)}°C`, barLeft, 15);
+  context.fillText(`${low.toFixed(0)}°C`, barLeft, height - 8);
+
+  if (!point.reading.cui) return;
+  const x = ((hottest % columns) + 0.5) * (width / columns), y = (Math.floor(hottest / columns) + 0.5) * (height / rows);
+  context.strokeStyle = "#fff";
+  context.lineWidth = 1.5;
+  context.beginPath();
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    context.moveTo(x + dx * 5, y + dy * 5);
+    context.lineTo(x + dx * 14, y + dy * 14);
+  }
+  context.stroke();
+  const label = `${values[hottest].toFixed(1)}°C`;
+  context.fillStyle = "rgba(4, 10, 16, .7)";
+  context.fillRect(x + 12, y - 26, context.measureText(label).width + 10, 18);
+  context.fillStyle = "#fff";
+  context.fillText(label, x + 17, y - 13);
+}
+
+// ---------------------------------------------------------------- Climate
+
+const isBriefingCurrent = () => state.insights && state.status && state.insights.generated_at === state.status.generated_at;
+
+function historyChart(regionId) {
+  if (state.archiveFailed) return html`<p class="hint">${t("climate.archiveFailed")}</p>`;
+  if (!state.archive) return html`<p class="hint">${t("climate.loading")}</p>`;
+  const bars = state.archive.months.map((month) => ({ month, value: state.archive.mean(regionId, month)?.[state.metric] ?? 0 }));
+  const peak = Math.max(...bars.map(({ value }) => value), 0.1);
+  const unit = ARCHIVE_METRICS[state.metric];
+  const digits = state.metric === "wetness" ? 1 : 0;
+  const quarterOf = (month) => Math.ceil(Number(month.slice(5)) / 3) - 1;
+  return html`
+    <div class="segmented" role="group" aria-label="${t("climate.history")}">
+      ${Object.keys(ARCHIVE_METRICS).map((metric) => html`<button type="button" data-metric="${metric}" data-key="metric-${metric}" aria-pressed="${String(metric === state.metric)}">${t(`climate.metric.${metric}`)}</button>`)}
+    </div>
+    <ol class="history">${bars.map(({ month, value }) => html`
+      <li class="${quarterOf(month) === state.quarter ? "is-active" : ""}" title="${formatMonth(month, "long")}: ${formatNumber(value, digits)} ${unit}">
+        <b dir="ltr">${formatNumber(value, digits)}</b><i style="height:${Math.max(2, (100 * value) / peak).toFixed(0)}%"></i><span>${getLanguage() === "ar" ? month.slice(5) : formatMonth(month)}</span></li>`)}</ol>
+    <p class="hint" dir="ltr">${unit}</p>`;
+}
+
+function regionDetail(location) {
+  const fact = (key, value, note) => html`<div><dt>${t(key)}</dt><dd>${value}${note && html`<small>${note}</small>`}</dd></div>`;
+  const notes = getLanguage() === "ar" ? location.notes : englishNotes(location);
+  return html`
+    <dl class="facts">
+      ${fact("climate.temperature", measure(location.temperature_c, "°C", 1))}
+      ${fact("climate.humidity", measure(location.humidity_percent, "%"))}
+      ${fact("climate.wind", measure(location.wind_speed_kmh, "km/h"), t("climate.windFrom", { origin: seaName(location.wind_origin) }))}
+      ${fact("climate.salinity", html`<bdi dir="ltr">${formatNumber(location.marine_salinity_index)} / 100</bdi>`)}
+      ${fact("climate.chloride", measure(location.chloride_24h_mg_m2_day, "mg/m²·day"), t("climate.ofMean", { value: formatNumber((100 * location.chloride_24h_mg_m2_day) / location.annual_chloride_mg_m2_day) }))}
+      ${fact("climate.wetness", measure(location.annual_tow_hours, "h"))}
+      ${fact("inspector.salt", html`<bdi dir="ltr">×${formatNumber(saltAcceleration(location), 1)}</bdi>`)}
+    </dl>
+    <table class="metals">
+      <thead><tr><th>${t("climate.metal")}</th><th>${t("climate.rate")} <bdi dir="ltr">µm/yr</bdi></th><th>${t("climate.range")}</th><th>${t("climate.category")}</th></tr></thead>
+      <tbody>${METALS.map(([metal, category]) => html`<tr><td>${t(`climate.${metal}`)}</td><td><bdi dir="ltr">${formatNumber(location[`${metal}_um_per_year`], 1)}</bdi></td>
+        <td><bdi dir="ltr">${location.uncertainty_range[metal].um_per_year.map((value) => formatNumber(value, 1)).join("–")}</bdi></td><td>${categoryBadge(location[category])}</td></tr>`)}</tbody>
+    </table>
+    <h4>${t("climate.history")}</h4>
+    ${historyChart(location.location_id)}
+    ${notes.map((note) => html`<p class="hint">${note}</p>`)}
+    <button type="button" class="button" data-fly="${location.location_id}" data-key="fly">${icon("pin")}${t("climate.fly")}</button>`;
+}
+
+function renderClimate() {
+  const target = $("climate");
+  if (!state.status) {
+    show(target, state.dataFailed
+      ? html`<p class="notice is-error">${t("climate.failed")}</p><button type="button" class="button" data-retry>${t("climate.retry")}</button>`
+      : html`<p class="hint">${t("climate.loading")}</p>`);
+    return;
+  }
+  const { locations, comparison } = state.status;
+  const briefing = getLanguage() === "ar" && isBriefingCurrent() ? state.insights : getLanguage() === "en" ? englishBriefing(state.status, regionName) : null;
+  const ranked = comparison.ranking_by_carbon_steel_rate.map(({ location_id: id }) => climateAt(id));
+  const top = ranked[0].carbon_steel_um_per_year;
+  const alerts = locations.flatMap((item) => item.alerts.map((alert) => ({ ...alert, id: item.location_id })));
+  show(target, html`
+    ${alerts.map((alert) => html`<p class="alert">${icon("alert")}<span><b>${t(`alert.${alert.type}`)}</b> ${regionName(alert.id)} • <bdi dir="ltr">${formatNumber(alert.value)} &ge; ${formatNumber(alert.threshold)} ${alert.type === "salt_spray" ? "mg/m²·day" : "h"}</bdi></span></p>`)}
+    ${briefing && html`<details class="briefing" data-key="briefing" open>
+      <summary>${icon("chevron")}<span>${t("climate.briefing")}</span></summary>
+      <p class="headline">${briefing.headline}</p>
+      <h4>${t("climate.findings")}</h4><ul>${briefing.key_findings.map((text) => html`<li>${text}</li>`)}</ul>
+      <h4>${t("climate.actions")}</h4><ul>${briefing.priority_actions.map((text) => html`<li>${text}</li>`)}</ul>
+    </details>`}
+    <h3>${t("climate.ranking")}</h3>
+    <div class="regions">${ranked.map((location) => {
+      const id = location.location_id;
+      const open = state.region === id;
+      return html`<article class="region-card ${open ? "is-open" : ""}">
+        <button type="button" data-open-region="${id}" data-key="open-${id}" aria-expanded="${String(open)}">
+          <span class="region-card-name">${localized(region(id).short)}${location.alerts.length > 0 && html`<i class="alert-dot" title="${t("kpi.alerts")}"></i>`}</span>
+          <span class="region-card-now" dir="ltr">${formatNumber(location.temperature_c)}°C · ${location.humidity_percent}% · ${formatNumber(location.wind_speed_kmh)} km/h</span>
+          ${categoryBadge(location.estimated_iso_9223_category)}
+          <span class="region-card-bar"><i style="width:${((100 * location.carbon_steel_um_per_year) / top).toFixed(0)}%"></i></span>
+          <span class="region-card-rate" dir="ltr">${formatNumber(location.carbon_steel_um_per_year)} µm/yr</span>
+        </button>
+        ${open && html`<div class="region-detail">${regionDetail(location)}</div>`}
+      </article>`;
+    })}</div>
+    <p class="hint">${t("climate.disclaimer")}</p>`);
+}
+
+// ---------------------------------------------------------------- Finance
+
+const financeInput = (name) => $("finance-form").elements[name];
+function financeNumber(name) {
+  const input = financeInput(name);
+  const value = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : 0;
+  return Math.min(Number(input.max), Math.max(Number(input.min), value));
+}
+
+function financeModel() {
+  const scoped = financeInput("scope").value === "selected" && state.selected ? [assessmentOf(state.selected.id)] : assessments;
+  const home = climateAt(HOME_REGION), site = climateAt(financeInput("region").value);
+  return financialRisk(scoped, {
+    horizon: financeNumber("horizon"),
+    repairShare: financeNumber("repairShare") / 100,
+    effectiveness: financeNumber("effectiveness") / 100,
+    downtimeDays: financeNumber("downtimeDays"),
+    downtimeCost: financeNumber("downtimeCost"),
+    programCost: financeNumber("programCost"),
+    rateShift: home && site ? (site.carbon_steel_um_per_year - home.carbon_steel_um_per_year) / 1000 : 0,
+  });
+}
+
+const omr = (value) => (getLanguage() === "ar"
+  ? html`<bdi>${html`<bdi dir="ltr">${formatNumber(value)}</bdi>`} <small>ر.ع.</small></bdi>`
+  : html`<bdi dir="ltr"><small>OMR</small> ${formatNumber(value)}</bdi>`);
+const usd = (value) => html`<bdi dir="ltr">${value < 0 ? "−" : ""}$${formatNumber(Math.abs(value) * OMR_TO_USD)}</bdi>`;
+
+function lossCurve({ curve, untreated, treated }) {
+  const horizon = curve.length - 1;
+  const top = Math.max(...curve.map((step) => Math.max(step.untreated, step.treated)), 1);
+  const x = (year) => 44 + (year / horizon) * 316;
+  const y = (value) => 132 - (value / top) * 112;
+  const path = (key) => curve.map((step) => `${x(step.year).toFixed(1)},${y(step[key]).toFixed(1)}`).join(" ");
+  const millions = (value) => `${formatNumber(value / 1e6, 1)}M`;
+  const years = horizon <= 10 ? 2 : 5;
+  return html`
+    <div class="curve-key"><span style="--curve:${COLORS.critical}">${t("finance.lineUntreated")}</span><span style="--curve:#64dcc4">${t("finance.lineTreated")}</span></div>
+    <svg class="chart" viewBox="0 0 380 160" role="img" aria-label="${t("finance.curveLabel", { years: horizon, untreated: formatNumber(untreated), treated: formatNumber(treated) })}">
+      ${[0, 0.5, 1].map((share) => html`<line x1="44" x2="360" y1="${y(top * share)}" y2="${y(top * share)}" stroke="#ffffff1c"/><text x="38" y="${y(top * share) + 4}" text-anchor="end">${millions(top * share)}</text>`)}
+      <polygon points="${path("untreated")} ${path("treated").split(" ").reverse().join(" ")}" fill="${COLORS.critical}" opacity=".13"/>
+      <polyline points="${path("untreated")}" fill="none" stroke="${COLORS.critical}" stroke-width="2.5" stroke-linejoin="round"/>
+      <polyline points="${path("treated")}" fill="none" stroke="#64dcc4" stroke-width="2.5" stroke-linejoin="round"/>
+      ${curve.filter((step) => step.year % years === 0 || horizon === step.year).filter((step) => step.year === horizon || horizon - step.year >= years / 2).map((step) => html`<text x="${x(step.year).toFixed(1)}" y="152" text-anchor="middle">${step.year}</text>`)}
+    </svg>`;
+}
+
+function renderFinanceForm() {
+  const scope = financeInput("scope"), site = financeInput("region");
+  const chosen = { scope: scope.value || "all", region: site.value || HOME_REGION };
+  show(scope, html`<option value="all">${t("finance.scopeAll")}</option>${state.selected && html`<option value="selected">${t("finance.scopeSelected", { tag: assessmentOf(state.selected.id).asset.tag })}</option>`}`);
+  show(site, html`${REGIONS.map(({ id, short }) => html`<option value="${id}">${localized(short)}</option>`)}`);
+  scope.value = chosen.scope === "selected" && !state.selected ? "all" : chosen.scope;
+  site.value = chosen.region;
+  site.disabled = !state.status;
+}
+
+function renderFinance() {
+  for (const input of $("finance-form").querySelectorAll("[data-unit]")) {
+    const unit = input.dataset.unit;
+    input.previousElementSibling.textContent = unit === "percent" ? `${input.value}%` : `${input.value} ${t(`unit.${unit}`)}`;
+  }
+  const model = financeModel();
+  const result = (key, value, tone) => html`<div class="result ${tone}"><span>${t(key)}</span><strong>${omr(value)}</strong><small>${usd(value)}</small></div>`;
+  show($("finance-results"), html`
+    ${result("finance.untreated", model.untreated, "is-critical")}
+    ${result("finance.treated", model.treated, "")}
+    ${result("finance.net", model.net, model.net >= 0 ? "is-healthy" : "is-critical")}
+    <div class="result"><span>${t("finance.roi")}</span><strong><bdi dir="ltr">${model.roi === null ? "—" : `${formatNumber(model.roi * 100)}%`}</bdi></strong>
+      <small>${t("finance.payback")}: ${model.paybackYear ?? t("finance.paybackNone")}</small></div>`);
+  show($("finance-detail"), html`
+    <h3>${t("finance.curve")}</h3>${lossCurve(model)}
+    <h3>${t("finance.drivers")}</h3>
+    <ol class="drivers">${model.drivers.slice(0, 5).map(({ asset, status, probability, loss }) => html`
+      <li><button type="button" data-asset="${asset.id}" data-key="driver-${asset.id}"><b dir="ltr">${asset.tag}</b><span>${localized(asset.name)}<small>${t("finance.probability", { value: formatNumber(probability * 100) })}</small></span><strong>${omr(loss)}</strong>
+        <i style="width:${((100 * loss) / (model.drivers[0].loss || 1)).toFixed(0)}%;background:${COLORS[status]}"></i></button></li>`)}</ol>
+    <p class="hint">${t("finance.note", { spread: RISK_ASSUMPTIONS.rateSpread, cui: RISK_ASSUMPTIONS.cuiRateFactor, rate: OMR_TO_USD })}</p>`);
+}
+
+// ---------------------------------------------------------------- Data and report
+
+function renderData() {
+  const notice = $("import-notice");
+  const file = state.notice?.params?.file ?? t("data.sampleName");
+  notice.textContent = state.notice ? t(state.notice.key, { ...state.notice.params, file }) : "";
+  notice.classList.toggle("is-error", Boolean(state.notice?.error));
+  $("reset-button").hidden = !state.imported;
+  $("archive-size").textContent = state.archive ? t("data.archive", { rows: formatNumber(state.archive.rows) }) : "";
+}
+
+function importInspections(text, file) {
+  try {
+    const updates = readInspections(text, state.assets, INSPECTION_DATES);
+    applyInspections(state.assets, updates);
+    state.imported = true;
+    state.quarter = Math.max(...updates.map((update) => update.quarter));
+    state.notice = { key: "data.imported", params: { count: updates.length, file } };
+    stopPlaying();
+    assess();
+  } catch (error) {
+    if (!(error instanceof CsvError)) throw error;
+    state.notice = { key: error.code, params: error.params, error: true };
+  }
+  renderData();
+}
+
+async function importFile(file) {
+  if (!file) return;
+  let text;
+  try {
+    // A UTF-8 character takes at most four bytes, so larger files cannot pass the character limit.
+    text = file.size > MAX_CSV_CHARS * 4 ? "x".repeat(MAX_CSV_CHARS + 1) : await file.text();
+  } catch {
+    state.notice = { key: "csvUnreadable", error: true };
+    renderData();
+    return;
+  }
+  importInspections(text, file.name);
+}
+
+function renderReport() {
+  const counts = countByStatus(assessments);
+  const urgent = assessments.filter((item) => item.status !== "healthy").sort(bySeverity);
+  const shortest = assessments.reduce((least, item) => {
+    const rul = Math.min(...item.points.map((point) => point.rul));
+    return rul < least.rul ? { rul, tag: item.asset.tag } : least;
+  }, { rul: Infinity, tag: "" });
+  const model = financeModel();
+  const inspected = INSPECTION_DATES[state.quarter].slice(0, 4);
+  const actions = [...new Set(urgent.map(({ asset, governing }) => recommendation(asset, governing)))].map((text) => ({
+    text, tags: urgent.filter(({ asset, governing }) => recommendation(asset, governing) === text).map(({ asset }) => asset.tag),
+  }));
+  show($("report"), html`
+    <header><div><h1>${t("report.title")}</h1><p>${t("brand.name")} • ${t("brand.tagline")}</p></div>
+      <dl><div><dt>${t("report.site")}</dt><dd>${regionName(HOME_REGION)}</dd></div><div><dt>${t("report.period")}</dt><dd>${QUARTERS[state.quarter]} ${inspected}</dd></div>
+      <div><dt>${t("report.issued")}</dt><dd>${formatDate(Date.now())}</dd></div>${state.status && html`<div><dt>${t("report.data")}</dt><dd>${formatDateTime(state.status.generated_at)}</dd></div>`}</dl></header>
+    <p class="report-notice">${t("report.notice")}</p>
+    <h2>${t("report.summary")}</h2>
+    <p>${t("report.summaryText", { total: assessments.length, ...counts, rul: life(shortest.rul), tag: shortest.tag })}</p>
+    <h2>${t("report.priority")}</h2>
+    ${urgent.length ? html`<table><thead><tr><th>${t("report.asset")}</th><th>${t("report.location")}</th><th>${t("report.status")}</th><th>${t("inspector.current")}</th><th>T-min</th><th>CR</th><th>RUL</th><th>${t("report.next")}</th></tr></thead>
+      <tbody>${urgent.map(({ asset, governing, status }) => html`<tr><td><b dir="ltr">${asset.tag}</b> ${localized(asset.name)}</td><td>${pointName(asset, governing.index)}</td><td>${statusChip(status)}${governing.reading.cui && " CUI"}</td>
+        <td>${measure(governing.reading.thickness, "mm", 1)}</td><td>${measure(governing.minimum, "mm", 1)}</td><td>${measure(governing.rate, "mm/yr", 3)}</td><td>${life(governing.rul)}</td><td>${status === "critical" ? t("inspector.now") : formatDate(governing.nextInspection)}</td></tr>`)}</tbody></table>
+      <h2>${t("report.recommendations")}</h2><ul>${actions.map(({ text, tags }) => html`<li><b dir="ltr">${tags.join(", ")}</b>: ${text}</li>`)}</ul>` : html`<p>${t("report.none")}</p>`}
+    ${state.status && html`<h2>${t("report.climate")}</h2>
+      <table><thead><tr><th>${t("report.region")}</th><th>${t("climate.temperature")}</th><th>${t("climate.humidity")}</th><th>${t("climate.chloride")}</th><th>${t("climate.wetness")}</th><th>${t("climate.carbon_steel")}</th><th>${t("climate.category")}</th></tr></thead>
+      <tbody>${state.status.comparison.ranking_by_carbon_steel_rate.map(({ location_id: id }) => climateAt(id)).map((location) => html`<tr><td>${regionName(location.location_id)}</td><td>${measure(location.temperature_c, "°C", 1)}</td><td>${measure(location.humidity_percent, "%")}</td>
+        <td>${measure(location.chloride_24h_mg_m2_day, "mg/m²·day")}</td><td>${measure(location.annual_tow_hours, "h")}</td><td>${measure(location.carbon_steel_um_per_year, "µm/yr", 1)}</td><td>${location.estimated_iso_9223_category}</td></tr>`)}</tbody></table>
+      <p class="report-small">${t("climate.disclaimer")}</p>`}
+    <h2>${t("report.finance", { years: financeNumber("horizon") })}</h2>
+    <table class="report-finance"><tbody>${[["finance.untreated", model.untreated], ["finance.treated", model.treated], ["finance.programCost", financeNumber("programCost")], ["finance.net", model.net]].map(([key, value]) => html`<tr><th>${t(key)}</th><td>${omr(value)}</td><td>${usd(value)}</td></tr>`)}</tbody></table>
+    <p class="report-small">${financeInput("scope").selectedOptions[0].textContent} • ${t("finance.region")}: ${financeInput("region").selectedOptions[0].textContent}. ${t("finance.note", { spread: RISK_ASSUMPTIONS.rateSpread, cui: RISK_ASSUMPTIONS.cuiRateFactor, rate: OMR_TO_USD })}</p>`);
+}
+
+// ---------------------------------------------------------------- Layout and actions
+
+/** Keeps the camera centred on the part of the map that no panel covers. */
+function updateLayout(animate = true) {
+  const compact = compactLayout.matches;
+  $("app").dataset.panel = shownTab() ?? "";
+  if (!twin) return;
+  const covered = (id) => ($(id).hidden ? null : $(id).getBoundingClientRect());
+  const panel = covered("panel"), inspector = covered("inspector");
+  const padding = { top: 90, right: 20, bottom: 110, left: 20 };
+  if (compact) {
+    const sheet = inspector ?? panel;
+    padding.top = 160;
+    padding.bottom = sheet ? window.innerHeight - sheet.top : 190;
+    // Keep clear of the map tools, which sit on the end side while no sheet is open.
+    if (!sheet) padding[getLanguage() === "ar" ? "left" : "right"] = 64;
+  } else {
+    const rail = document.querySelector(".rail").getBoundingClientRect();
+    for (const area of [rail, panel, inspector].filter(Boolean)) {
+      if (area.left + area.width / 2 < window.innerWidth / 2) padding.left = Math.max(padding.left, area.right + 16);
+      else padding.right = Math.max(padding.right, window.innerWidth - area.left + 16);
+    }
+  }
+  twin.setPadding(padding, animate);
+}
+
+/** The open side panel, or null while the inspector takes its place on narrower screens. */
+const shownTab = () => (singlePanelLayout.matches && state.selected ? null : state.tab);
+
+function renderPanel() {
+  const tab = shownTab();
+  $("panel").hidden = !tab;
+  for (const button of document.querySelectorAll("[data-tab]")) button.setAttribute("aria-pressed", String(button.dataset.tab === tab));
+  for (const section of document.querySelectorAll("[data-panel].panel-body")) section.hidden = section.dataset.panel !== tab;
+  if (!tab) return;
+  $("panel-title").textContent = t(TABS[tab]);
+  ({ assets: renderAssetTree, climate: renderClimate, finance: renderFinance, data: renderData })[tab]();
+}
+
+function openTab(tab) {
+  state.tab = tab;
+  if (tab && singlePanelLayout.matches) state.selected = null;
+  renderSelection();
+  updateLayout();
+}
+
+function renderSelection() {
+  renderInspector();
+  renderFinanceForm();
+  renderPanel();
+  twin?.select(state.selected ? assessmentOf(state.selected.id).asset : null);
+}
+
+function selectAsset(id, point = assessmentOf(id).governing.index) {
+  const changed = state.selected?.id !== id;
+  state.selected = { id, point };
+  state.region = HOME_REGION;
+  if (compactLayout.matches) state.tab = null;
+  renderSelection();
+  renderRegionMenu();
+  updateLayout(false);
+  if (changed) twin?.focusAsset(assessmentOf(id).asset);
+}
+
+function closeInspector() {
+  const id = state.selected.id;
+  state.selected = null;
+  renderSelection();
+  updateLayout();
+  document.querySelector(`#asset-tree [data-asset="${id}"]`)?.focus();
+}
+
+function goToRegion(id) {
+  toggleRegionMenu(false);
+  state.region = id;
+  if (state.selected && id !== HOME_REGION) state.selected = null;
+  renderSelection();
+  renderRegionMenu();
+  updateLayout(false);
+  if (id) twin?.focusRegion(id);
+  else twin?.focusOman();
+}
+
+function assess() {
+  assessments = state.assets.map((asset) => assessAsset(asset, state.quarter));
+  twin?.update(assessments, state.colorMode);
+  renderKpis();
+  renderTimeline();
+  renderInspector();
+  renderPanel();
+}
+
+function stopPlaying() {
+  clearInterval(playTimer);
+  playTimer = null;
+}
+
+function togglePlaying() {
+  if (playTimer) stopPlaying();
+  else {
+    if (state.quarter === 3) state.quarter = 0;
+    playTimer = setInterval(() => {
+      state.quarter += 1;
+      if (state.quarter === 3) stopPlaying();
+      assess();
+    }, PLAY_STEP_MS);
+  }
+  assess();
+}
+
+function renderBasemapButton() {
+  const label = t(state.basemap === "dark" ? "map.satellite" : "map.dark");
+  $("basemap-button").setAttribute("aria-label", label);
+  $("basemap-button").title = label;
+  $("basemap-button").setAttribute("aria-pressed", String(state.basemap === "satellite"));
+}
+
+function applyLanguage() {
+  const language = getLanguage();
+  document.documentElement.lang = language;
+  document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
+  document.title = t("doc.title");
+  for (const node of document.querySelectorAll("[data-i18n]")) node.textContent = t(node.dataset.i18n);
+  for (const node of document.querySelectorAll("[data-i18n-placeholder]")) node.placeholder = t(node.dataset.i18nPlaceholder);
+  for (const node of document.querySelectorAll("[data-i18n-title]")) node.title = t(node.dataset.i18nTitle);
+  for (const node of document.querySelectorAll("[data-i18n-label]")) {
+    node.setAttribute("aria-label", t(node.dataset.i18nLabel));
+    if (node.dataset.tool) node.title = t(node.dataset.i18nLabel);
+  }
+  for (const span of $("language-button").children) span.classList.toggle("is-active", span.lang === language);
+  renderBasemapButton();
+  renderRegionMenu();
+  renderLegend();
+  renderFinanceForm();
+  renderData();
+  assess();
+}
+
+function storedLanguage() {
+  try { return localStorage.getItem(LANGUAGE_KEY); } catch { return null; }
+}
+
+function switchLanguage() {
+  setLanguage(getLanguage() === "ar" ? "en" : "ar");
+  // Storage can be blocked by browser privacy settings; the switch still works for this visit.
+  try { localStorage.setItem(LANGUAGE_KEY, getLanguage()); } catch { /* not persisted */ }
+  applyLanguage();
+  updateLayout();
+}
+
+// ---------------------------------------------------------------- Data loading
+
+async function fetchOk(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+  return response;
+}
+
+async function loadClimate() {
+  const [status, insights] = await Promise.allSettled(["latest_status", "regional_insights"].map(
+    async (name) => (await fetchOk(`./data/${name}.json`, { cache: "no-store" })).json()));
+  for (const result of [status, insights]) if (result.status === "rejected") console.error(result.reason);
+  // A failed refresh keeps the last good reading; the header flags it once it is stale.
+  if (status.status === "fulfilled") state.status = status.value;
+  if (insights.status === "fulfilled") state.insights = insights.value;
+  state.dataFailed = !state.status;
+  renderKpis();
+  renderRegionMenu();
+  renderFinanceForm();
+  renderInspector();
+  renderPanel();
+}
+
+async function loadArchive() {
+  try {
+    state.archive = summarizeArchive(await (await fetchOk("./data/oman_corrosion_archive.csv", { cache: "no-cache" })).text());
+  } catch (error) {
+    console.error(error);
+    state.archiveFailed = true;
+  }
+  renderInspector();
+  renderPanel();
+}
+
+// ---------------------------------------------------------------- Events
+
+function bindEvents() {
+  const on = (id, type, handler) => $(id).addEventListener(type, handler);
+  /** Delegated clicks: runs `handler(value, element)` for the closest element carrying the data attribute. */
+  const onData = (id, name, handler) => on(id, "click", (event) => {
+    const target = event.target.closest(`[data-${name}]`);
+    if (target) handler(target.dataset[name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())], target);
+  });
+
+  for (const button of document.querySelectorAll("[data-tab]")) {
+    button.addEventListener("click", () => openTab(shownTab() === button.dataset.tab ? null : button.dataset.tab));
+  }
+  on("panel-close", "click", () => {
+    const tab = state.tab;
+    openTab(null);
+    document.querySelector(`[data-tab="${tab}"]`).focus();
+  });
+  on("language-button", "click", switchLanguage);
+  document.querySelector(".skip-link").addEventListener("click", (event) => {
+    event.preventDefault();
+    openTab("assets");
+    $("asset-search").focus();
+  });
+
+  on("region-button", "click", () => {
+    toggleRegionMenu($("region-menu").hidden);
+    if (!$("region-menu").hidden) $("region-menu").querySelector('[aria-current="true"]')?.focus();
+  });
+  onData("region-menu", "region", (id) => { goToRegion(id || null); $("region-button").focus(); });
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest(".region-picker")) toggleRegionMenu(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (!$("region-menu").hidden) { toggleRegionMenu(false); $("region-button").focus(); }
+    else if (state.selected) closeInspector();
+    else if (state.tab && compactLayout.matches) openTab(null);
+  });
+
+  on("timeline", "input", (event) => { stopPlaying(); state.quarter = Number(event.target.value); assess(); });
+  on("play-button", "click", togglePlaying);
+  onData("legend", "mode", (mode) => { state.colorMode = mode; renderLegend(); assess(); });
+
+  on("asset-search", "input", (event) => { state.query = event.target.value; renderAssetTree(); });
+  onData("asset-filters", "filter", (status) => { state.filter = status || null; renderAssetTree(); });
+  onData("asset-tree", "asset", (id) => { selectAsset(id); $("inspector").focus({ preventScroll: true }); });
+
+  onData("inspector", "close", closeInspector);
+  onData("inspector", "point", (index) => { state.selected.point = Number(index); renderInspector(); });
+
+  onData("climate", "open-region", (id) => {
+    if (state.region === id) { state.region = null; renderClimate(); renderRegionMenu(); } else goToRegion(id);
+  });
+  onData("climate", "fly", (id) => { if (compactLayout.matches) openTab(null); goToRegion(id); });
+  onData("climate", "metric", (metric) => { state.metric = metric; renderClimate(); });
+  onData("climate", "retry", () => { state.dataFailed = false; renderClimate(); loadClimate(); });
+
+  on("finance-form", "submit", (event) => event.preventDefault());
+  on("finance-form", "input", renderFinance);
+  onData("finance-detail", "asset", (id) => selectAsset(id));
+
+  on("csv-file", "change", async (event) => { await importFile(event.target.files[0]); event.target.value = ""; });
+  const dropzone = $("dropzone");
+  for (const type of ["dragenter", "dragover"]) dropzone.addEventListener(type, (event) => { event.preventDefault(); dropzone.classList.add("is-over"); });
+  for (const type of ["dragleave", "drop"]) dropzone.addEventListener(type, () => dropzone.classList.remove("is-over"));
+  dropzone.addEventListener("drop", (event) => { event.preventDefault(); importFile(event.dataTransfer.files[0]); });
+  on("sample-button", "click", () => importInspections(SAMPLE_CSV));
+  $("sample-download").href = URL.createObjectURL(new Blob([SAMPLE_CSV], { type: "text/csv" }));
+  on("reset-button", "click", () => {
+    state.assets = createAssets();
+    state.imported = false;
+    state.notice = { key: "data.restored" };
+    assess();
+    renderSelection();
+    $("sample-button").focus();
+  });
+  on("report-button", "click", () => window.print());
+  window.addEventListener("beforeprint", renderReport);
+
+  for (const button of document.querySelectorAll("[data-tool]")) {
+    button.addEventListener("click", () => {
+      const tool = button.dataset.tool;
+      if (tool === "basemap") {
+        state.basemap = state.basemap === "dark" ? "satellite" : "dark";
+        twin?.setBasemap(state.basemap);
+        renderBasemapButton();
+      } else if (tool === "home") goToRegion(HOME_REGION);
+      else if (tool === "north") twin?.faceNorth();
+      else twin?.zoomBy(tool === "zoomIn" ? 1 : -1);
+    });
+  }
+  for (const layout of [compactLayout, singlePanelLayout]) {
+    layout.addEventListener("change", () => {
+      // A4 paper is narrower than both limits, so printing also fires this event.
+      if (matchMedia("print").matches) return;
+      renderSelection();
+      updateLayout();
+    });
+  }
+}
+
+function showTooltip(hit) {
+  const tooltip = $("map-tooltip");
+  tooltip.hidden = !hit;
+  if (!hit) return;
+  const { asset, points } = assessmentOf(hit.assetId);
+  const point = points[hit.point];
+  show(tooltip, html`<b><bdi dir="ltr">${asset.tag}</bdi> ${localized(asset.name)}</b><span>${pointName(asset, hit.point)} • ${measure(point.reading.thickness, "mm", 1)} • ${life(point.rul)}</span>${statusChip(point.status)}`);
+  tooltip.style.transform = `translate(${Math.min(hit.x + 16, window.innerWidth - tooltip.offsetWidth - 12)}px, ${Math.min(hit.y + 16, window.innerHeight - tooltip.offsetHeight - 12)}px)`;
+}
+
+setLanguage(storedLanguage() ?? "ar");
+twin = createTwin({
+  container: $("map"), overlay: $("map-overlay"), attribution: $("map-attribution"), assets: state.assets,
+  onSelect: selectAsset, onRegion: goToRegion, onHover: showTooltip,
+});
+$("map-fallback").hidden = Boolean(twin);
+bindEvents();
+applyLanguage();
+updateLayout(false);
+twin?.home({ duration: 0 });
+loadClimate().then(loadArchive);
+setInterval(loadClimate, REFRESH_MS);
