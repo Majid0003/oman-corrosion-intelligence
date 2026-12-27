@@ -1,6 +1,6 @@
 // Offline support: the whole interface is served from the device first, and the network only refreshes it.
 // VERSION is a hash of the SHELL files. After changing any of them, run the tests: they print the new value.
-const VERSION = "2d2ae553feb6";
+const VERSION = "530c27b7b070";
 
 const SHELL_CACHE = `rasd-shell-${VERSION}`;
 const DATA_CACHE = "rasd-data";
@@ -9,7 +9,7 @@ const MAX_TILES = 600;
 
 const SHELL = [
   "index.html", "manifest.json", "css/style.css",
-  "js/app.js", "js/cloud.js", "js/cmms.js", "js/dispatch.js", "js/engineering.js", "js/evidence.js", "js/field.js", "js/i18n.js", "js/offline.js", "js/planner.js", "js/plant.js", "js/telemetry.js", "js/twin3d.js", "js/vision.js",
+  "js/app.js", "js/cloud.js", "js/cmms.js", "js/dispatch.js", "js/engineering.js", "js/evidence.js", "js/field.js", "js/forecast.js", "js/i18n.js", "js/mission.js", "js/offline.js", "js/passport.js", "js/planner.js", "js/plant.js", "js/scenario.js", "js/telemetry.js", "js/twin3d.js", "js/vision.js",
   "icons/icon.svg", "icons/icon-maskable.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",
 ];
 const DATA = ["data/latest_status.json", "data/regional_insights.json", "data/oman_corrosion_archive.csv"];
@@ -18,6 +18,7 @@ const CDN = [
   "https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js",
   "https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css",
   "https://unpkg.com/@supabase/supabase-js@2.121.0/dist/umd/supabase.js",
+  "https://unpkg.com/qrcode-generator@2.0.4/dist/qrcode.js",
   ...[400, 600].flatMap((weight) => [
     `${FONTS}/${weight}.css`,
     ...["arabic", "latin", "latin-ext", "extra"].map((subset) => `${FONTS}/files/ibm-plex-sans-arabic-${subset}-${weight}-normal.woff2`),

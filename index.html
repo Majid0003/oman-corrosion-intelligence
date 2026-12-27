@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="./css/style.css">
   <script defer src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js" integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
   <script defer src="https://unpkg.com/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
+  <script defer src="https://unpkg.com/qrcode-generator@2.0.4/dist/qrcode.js" integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA" crossorigin="anonymous"></script>
   <script type="module" src="./js/app.js"></script>
 </head>
 <body>
@@ -47,6 +48,9 @@
     <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h4l1.500-3h5L16 8h4v11H4z"/><circle cx="12" cy="13" r="3.500"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4"/><circle cx="15.500" cy="9" r="1.200"/></symbol>
     <symbol id="i-order" viewBox="0 0 24 24"><path d="M14.500 6.500a4 4 0 0 0-5.300 5.200L4 17l3 3 5.300-5.200a4 4 0 0 0 5.200-5.300L15 12l-3-3z"/></symbol>
+    <symbol id="i-scenario" viewBox="0 0 24 24"><path d="M4 18h4c5 0 5-11 10-11h2M17 4l3 3-3 3M12 14.500c1.500 2.200 3.200 3.500 6 3.500h2M17 15l3 3-3 3"/></symbol>
+    <symbol id="i-mission" viewBox="0 0 24 24"><rect x="5" y="9" width="14" height="8" rx="2"/><circle cx="8" cy="19" r="1.800"/><circle cx="16" cy="19" r="1.800"/><path d="M12 9V5M9.500 13h.1M14.500 13h.1"/><circle cx="12" cy="3.800" r="1.200"/></symbol>
+    <symbol id="i-passport" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.600-2.900 8-7 10-4.100-2-7-5.400-7-10V6zM8.500 11.800l2.500 2.500 4.500-4.800"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.500M12 17.500v.1"/></symbol>
   </svg>
 
@@ -87,6 +91,8 @@
       <button type="button" data-tab="field"><svg class="icon" aria-hidden="true"><use href="#i-field"/></svg><span data-i18n="nav.field"></span></button>
       <button type="button" data-tab="climate"><svg class="icon" aria-hidden="true"><use href="#i-climate"/></svg><span data-i18n="nav.climate"></span></button>
       <button type="button" data-tab="finance"><svg class="icon" aria-hidden="true"><use href="#i-finance"/></svg><span data-i18n="nav.finance"></span></button>
+      <button type="button" data-tab="scenario"><svg class="icon" aria-hidden="true"><use href="#i-scenario"/></svg><span data-i18n="nav.scenario"></span></button>
+      <button type="button" data-tab="mission"><svg class="icon" aria-hidden="true"><use href="#i-mission"/></svg><span data-i18n="nav.mission"></span></button>
       <button type="button" data-tab="data"><svg class="icon" aria-hidden="true"><use href="#i-data"/></svg><span data-i18n="nav.data"></span></button>
     </nav>
 
@@ -137,6 +143,58 @@
         <div id="finance-detail"></div>
       </section>
 
+      <section class="panel-body" data-panel="scenario" hidden>
+        <form id="scenario-form">
+          <label class="field"><span data-i18n="finance.scope"></span><select name="scope"></select></label>
+          <div class="segmented" id="scenario-choice" role="group" data-i18n-label="scenario.choice">
+            <button type="button" data-scenario="defer" data-i18n="scenario.defer"></button>
+            <button type="button" data-scenario="coat" data-i18n="scenario.coat"></button>
+            <button type="button" data-scenario="wash" data-i18n="scenario.wash"></button>
+          </div>
+          <p class="hint" id="scenario-about"></p>
+          <div class="scenario-option" data-for="defer"><span data-i18n="scenario.deferral"></span>
+            <div class="segmented" id="scenario-deferral" role="group" data-i18n-label="scenario.deferral">
+              <button type="button" data-deferral="6" data-i18n="scenario.months6"></button>
+              <button type="button" data-deferral="12" data-i18n="scenario.months12"></button>
+            </div></div>
+          <div class="scenario-option" data-for="wash"><span data-i18n="scenario.washCut"></span>
+            <div class="segmented" id="scenario-wash" role="group" data-i18n-label="scenario.washCut" dir="ltr">
+              <button type="button" data-wash="35">35%</button>
+              <button type="button" data-wash="40">40%</button>
+              <button type="button" data-wash="45">45%</button>
+            </div></div>
+          <div id="scenario-results" aria-live="polite"></div>
+          <h3 data-i18n="scenario.assumptions"></h3>
+          <div class="fields">
+            <label class="field field-wide"><span data-i18n="scenario.basis"></span><select name="basis">
+              <option value="long" data-i18n="scenario.basisLong"></option>
+              <option value="fast" data-i18n="scenario.basisFast"></option>
+            </select></label>
+            <label class="field field-range"><span data-i18n="scenario.severity"></span><output></output><input name="severity" type="range" min="0.5" max="3" step="0.1" value="1" data-unit="times"></label>
+            <label class="field field-range"><span data-i18n="scenario.multiplier"></span><output></output><input name="multiplier" type="range" min="6" max="10" step="0.5" value="8" data-unit="times"></label>
+            <label class="field field-range"><span data-i18n="scenario.horizon"></span><output></output><input name="horizon" type="range" min="6" max="36" value="24" data-unit="years"></label>
+            <label class="field field-range"><span data-i18n="scenario.discount"></span><output></output><input name="discount" type="range" min="0" max="12" value="6" data-unit="percent"></label>
+          </div>
+        </form>
+        <div id="scenario-detail"></div>
+      </section>
+
+      <section class="panel-body" data-panel="mission" hidden>
+        <p class="hint" data-i18n="mission.hint"></p>
+        <div id="mission-summary" aria-live="polite"></div>
+        <form class="fields" id="mission-form">
+          <label class="field"><span data-i18n="field.asset"></span><select name="asset"></select></label>
+          <label class="field"><span data-i18n="mission.point"></span><select name="point"></select></label>
+          <button class="button" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span data-i18n="mission.add"></span></button>
+          <button class="button" id="mission-critical" type="button"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span data-i18n="mission.addCritical"></span></button>
+        </form>
+        <p class="notice" id="mission-notice" role="status"></p>
+        <div id="mission-route"></div>
+        <button class="button button-primary" id="mission-export" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="mission.export"></span></button>
+        <h3 data-i18n="forecast.title"></h3>
+        <div id="forecast"></div>
+      </section>
+
       <section class="panel-body" data-panel="data" hidden>
         <div class="gateway" id="gateway">
           <h3 data-i18n="gateway.title"></h3>
@@ -181,6 +239,7 @@
         <h3 data-i18n="data.report"></h3>
         <p class="hint" data-i18n="data.reportHint"></p>
         <button class="button button-primary" id="report-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-print"/></svg><span data-i18n="data.print"></span></button>
+        <button class="button button-wide" id="passport-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-passport"/></svg><span data-i18n="passport.facilityButton"></span></button>
         <button class="button button-wide" id="orders-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-order"/></svg><span></span></button>
         <p class="hint" data-i18n="cmms.batchHint"></p>
         <h3 data-i18n="data.sources"></h3>
@@ -209,6 +268,7 @@
       <div class="legend" id="legend"></div>
     </section>
     <div class="map-notes">
+      <p class="scenario-badge glass" id="scenario-badge" role="status" hidden></p>
       <p class="demo-badge glass" data-i18n="demo.badge"></p>
       <div id="map-attribution"></div>
       <div class="telemetry-card" id="telemetry-card" role="status"></div>
@@ -277,6 +337,22 @@
         <button class="button" id="order-copy" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="cmms.copy"></span></button>
       </div>
       <p class="notice" id="order-notice" role="status"></p>
+    </div>
+  </dialog>
+
+  <dialog class="auth order glass" id="passport-dialog" aria-labelledby="passport-title">
+    <div class="panel-head">
+      <div><h2 id="passport-title"></h2><p id="passport-intro"></p></div>
+      <button class="icon-button" id="passport-close" type="button" data-i18n-label="close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="auth-body">
+      <div id="passport-content"></div>
+      <div class="button-row" id="passport-actions">
+        <button class="button button-primary" id="passport-print" type="button"><svg class="icon" aria-hidden="true"><use href="#i-print"/></svg><span data-i18n="passport.print"></span></button>
+        <button class="button" id="passport-download" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="passport.download"></span></button>
+        <button class="button" id="passport-copy" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="passport.copy"></span></button>
+      </div>
+      <p class="notice" id="passport-notice" role="status"></p>
     </div>
   </dialog>
 
