@@ -236,7 +236,9 @@
         { id: "duqm", name: "المنطقة الاقتصادية الخاصة بالدقم", short: "الدقم", coordinates: [57.7047, 19.6643], zoom: 12 },
         { id: "sur", name: "المنطقة الصناعية بصور", short: "صور", coordinates: [59.5289, 22.5667], zoom: 13 },
         { id: "rusayl", name: "منطقة الرسيل الصناعية - مدائن", short: "الرسيل", coordinates: [58.1917, 23.5686], zoom: 13 },
-        { id: "seeb", name: "السيب / مسقط الساحلية", short: "السيب / مسقط", coordinates: [58.1891, 23.6703], zoom: 12 }
+        { id: "seeb", name: "السيب / مسقط الساحلية", short: "السيب / مسقط", coordinates: [58.1891, 23.6703], zoom: 12 },
+        { id: "raysut", name: "منطقة ريسوت الصناعية وميناء صلالة", short: "ريسوت / صلالة", coordinates: [53.9989, 16.9519], zoom: 13 },
+        { id: "duqm-port", name: "ميناء الدقم والحوض الجاف", short: "ميناء الدقم", coordinates: [57.7128, 19.6714], zoom: 13 }
       ];
       const quarters = ["الربع الأول", "الربع الثاني", "الربع الثالث", "الربع الرابع"];
       const colors = { healthy: "#10b981", watch: "#f59e0b", critical: "#ef4444" };
@@ -435,6 +437,7 @@
           const button = document.createElement("button");
           button.type = "button";
           button.className = "location-button";
+          button.dataset.locationId = location.id;
           button.innerHTML = `<span>${safeText(location.short)}</span><small>${location.coordinates[1].toFixed(4)}, ${location.coordinates[0].toFixed(4)}</small>`;
           button.setAttribute("aria-current", String(location.id === activeLocation.id));
           button.addEventListener("click", () => focusLocation(location));
@@ -444,7 +447,7 @@
       function focusLocation(location) {
         activeLocation = location;
         document.getElementById("active-location").textContent = location.name;
-        for (const button of document.querySelectorAll(".location-button")) button.setAttribute("aria-current", String(button.textContent.includes(location.short)));
+        for (const button of document.querySelectorAll(".location-button")) button.setAttribute("aria-current", String(button.dataset.locationId === location.id));
         if (map) map.flyTo({ center: location.coordinates, zoom: location.id === "sohar-port" ? 16.5 : location.zoom, pitch: 60, duration: 1100 });
         loadWeather(location);
         updateInterface();

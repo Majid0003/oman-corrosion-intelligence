@@ -2,7 +2,8 @@ name: Corrosion monitoring
 
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "7 */6 * * *"
+      timezone: "Asia/Muscat"
   workflow_dispatch:
 
 permissions:
@@ -16,24 +17,38 @@ concurrency:
 jobs:
   collect-and-alert:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Collect weather and assess corrosion risk
+      - name: Update the corrosion database
+        run: python scripts/corrosion_monitor.py collect
+      - name: Save the cumulative database
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/oman_corrosion_archive.csv data/latest_status.json data/regional_insights.json
+          if git diff --cached --quiet; then
+            echo "No data changes."
+            exit 0
+          fi
+          deleted=$(git diff --cached --numstat -- data/oman_corrosion_archive.csv | cut -f2)
+          if [ "${deleted:-0}" != "0" ]; then
+            echo "::error::The archive would lose $deleted rows; refusing to commit."
+            exit 1
+          fi
+          git commit -m "Update corrosion monitoring data"
+          for attempt in 1 2 3; do
+            git push && exit 0
+            git pull --rebase
+          done
+          exit 1
+      - name: Open preventive-maintenance issues
+        if: github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python scripts/corrosion_monitor.py
-      - name: Save longitudinal readings
-        run: |
-          if ! git diff --quiet -- data/corrosion_database.csv data/latest_status.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add data/corrosion_database.csv data/latest_status.json
-            git commit -m "Update corrosion monitoring readings"
-            git push
-          fi
+        run: python scripts/corrosion_monitor.py alert
