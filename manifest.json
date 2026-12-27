@@ -1,0 +1,43 @@
+{
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "lang": "ar",
+  "dir": "rtl",
+  "name": "رِصد | ذكاء التآكل – RASD Corrosion Intelligence",
+  "name_localized": {
+    "ar": { "value": "رِصد | ذكاء التآكل", "dir": "rtl" },
+    "en": { "value": "RASD | Corrosion Intelligence", "dir": "ltr" }
+  },
+  "short_name": "رِصد RASD",
+  "short_name_localized": {
+    "ar": { "value": "رِصد", "dir": "rtl" },
+    "en": { "value": "RASD", "dir": "ltr" }
+  },
+  "description": "توأم رقمي وفحص ميداني لسلامة الأصول في عُمان، يعمل دون إنترنت. Digital twin and offline field inspection for asset integrity in Oman.",
+  "description_localized": {
+    "ar": { "value": "توأم رقمي وفحص ميداني لسلامة الأصول في عُمان، يعمل دون إنترنت.", "dir": "rtl" },
+    "en": { "value": "Digital twin and offline field inspection for asset integrity in Oman.", "dir": "ltr" }
+  },
+  "display": "standalone",
+  "background_color": "#071019",
+  "theme_color": "#071019",
+  "categories": ["business", "productivity", "utilities"],
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icons/icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ],
+  "shortcuts": [
+    {
+      "name": "فحص ميداني جديد – New field inspection",
+      "name_localized": {
+        "ar": { "value": "فحص ميداني جديد", "dir": "rtl" },
+        "en": { "value": "New field inspection", "dir": "ltr" }
+      },
+      "url": "./?action=inspect",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

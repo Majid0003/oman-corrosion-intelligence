@@ -143,9 +143,14 @@ function buildPipe(spec) {
 
 export const createAssets = () => [...TANKS.map(buildTank), ...PIPES.map(buildPipe)];
 
+/** The newest inspection of a spot governs. An update that does not state CUI (null) keeps the finding on record. */
 export function applyInspections(assets, updates) {
   const byId = new Map(assets.map((asset) => [asset.id, asset]));
-  for (const { assetId, point, quarter, reading } of updates) byId.get(assetId).points[point].readings[quarter] = reading;
+  for (const { assetId, point, quarter, reading } of updates) {
+    const { readings } = byId.get(assetId).points[point];
+    const recorded = readings[quarter];
+    if (reading.date >= recorded.date) readings[quarter] = { ...reading, cui: reading.cui ?? recorded.cui };
+  }
 }
 
 export const SAMPLE_CSV = `asset_id,course,quarter,thickness_mm,inspection_type,date,cui_detected
