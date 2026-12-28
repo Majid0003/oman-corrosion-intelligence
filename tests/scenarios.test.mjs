@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assessAsset } from "../js/engineering.js";
 import { blockerOf, dailyWindows, firstWindow, readForecast, safeWindows } from "../js/forecast.js";
+import { createBrand, readBrand } from "../js/branding.js";
+import { rankEntries } from "../js/search.js";
 import { ROBOT, crawlDistance, createWaypoint, missionFile, pipeLine, planMission } from "../js/mission.js";
 import { issuePassport, passportInLink, qrSegments, sha256, verifyLink, verifyPassport } from "../js/passport.js";
 import { coatingCost, surfaceArea } from "../js/planner.js";
@@ -244,4 +246,31 @@ test("windows follow the calendar, skip the past and stay inside working hours",
   assert.equal(dailyWindows(hours, "2026-12-27T14:00")[0].best.from, "2026-12-27T14:00");
   assert.equal(dailyWindows(hours, "2026-12-28T00:00").length, 1);
   assert.throws(() => readForecast({ hourly: { time, temperature_2m: [] } }));
+});
+
+test("search puts urgent risks before tools and regions, whatever order they are given in", () => {
+  const entries = [
+    { priority: 3, title: "ميناء صحار", words: "Sohar" },
+    { priority: 4, title: "TK-101", extra: true },
+    { priority: 2, title: "أوامر العمل", words: "sap pm" },
+    { priority: 1, title: "TK-610", detail: "الحلقة ١" },
+    { priority: 1, title: "TK-310" },
+  ];
+  const find = (query) => rankEntries(entries, query).map(({ title }) => title);
+  assert.deepEqual(find(" "), ["TK-610", "TK-310", "أوامر العمل", "ميناء صحار"]);
+  assert.deepEqual(find("tk"), ["TK-610", "TK-310", "TK-101"]);
+  assert.deepEqual(find("tk610"), ["TK-610"]);
+  assert.deepEqual(find("الحلقه 1"), ["TK-610"]);
+  assert.deepEqual(find("اوامر SAP"), ["أوامر العمل"]);
+  assert.deepEqual(find("sap sohar"), []);
+});
+
+test("a damaged or unsafe saved identity falls back to the platform's own", () => {
+  const none = { name: "", logo: null };
+  for (const text of [null, "{", "7", '{"name":5}']) assert.deepEqual(readBrand(text), none);
+  const logo = "data:image/png;base64,iVBORw0KGgo=";
+  assert.deepEqual(createBrand({ name: "  مصنع   صحار ", logo }), { name: "مصنع صحار", logo });
+  for (const bad of ["https://example.com/a.png", "data:image/svg+xml;base64,PHN2Zz4=", `${logo}" onerror="x`]) {
+    assert.equal(createBrand({ logo: bad }).logo, null);
+  }
 });
