@@ -1,4 +1,5 @@
 // Control-room interface: state, data loading, and panel rendering.
+import { BRAND_KEY, MAX_LOGO_MB, MAX_NAME, createBrand, logoFromFile, readBrand } from "./branding.js";
 import {
   WEBHOOK_URL, authProblem, connectCloud, createDeviceKey, followTelemetry, forgetAccount, listDeviceKeys, revokeDeviceKey, savedAccount, syncReadings,
 } from "./cloud.js";
@@ -23,6 +24,7 @@ import { COATINGS, COST_RATES, filmThickness, planMaintenance, seasonalProfile }
 import { startServiceWorker, watchConnection, watchInstall } from "./offline.js";
 import { issuePassport, passportFile, passportInLink, qrSegments, verifyLink, verifyPassport } from "./passport.js";
 import { COATING_LIFE_YEARS, SCENARIOS, SCENARIO_DEFAULTS, WASH_PROGRAMMES, simulate, singleCoatLife } from "./scenario.js";
+import { PRIORITIES, TOOLS, rankEntries } from "./search.js";
 import { keepPackets, packetFromRow, packetLife, receiveSimulated, recentPackets, simulatePacket } from "./telemetry.js";
 import { HEAT_GRADIENT, createTwin, wallLossColor } from "./twin3d.js";
 import { ANALYSIS_SIZE, SAMPLES, gradeSurface, sampleSurface } from "./vision.js";
@@ -52,6 +54,8 @@ const CODES_KEY = "rasd-cmms-codes";
 const FORECAST_KEY = "rasd-forecast";
 const FORECAST_FRESH_MS = 60 * 60 * 1000;
 const GRADE_COLORS = ["#10b981", "#84cc16", "#facc15", "#f59e0b", "#f97316", "#ef4444"];
+/** The guided tour, in the order of value to the client. */
+const TOUR = ["twin", "scenario", "mission", "passport", "cmms"];
 const MAX_PHOTO_MB = 40;
 /** Longest side of the photo kept as evidence. */
 const PHOTO_SIZE = 1280;
@@ -79,6 +83,9 @@ const state = {
   passport: { passport: null, verdict: null, checking: false, notice: null },
   mission: { waypoints: [], full: false }, forecast: { hours: null, at: null, failed: false, loading: false },
   planRegion: HOME_REGION, order: { spots: null, system: "sap", format: "json" },
+  brand: createBrand(), brandDraft: { logo: null, notice: null }, actionHidden: false,
+  // `tour` is the index of the open step, or null.
+  tour: null, search: { results: [], active: 0 },
   account: null, sync: null, auth: { mode: "signIn", busy: false, notice: null },
 };
 let assessments = [];
@@ -148,7 +155,17 @@ function renderKpis() {
     ${STATUSES.map((status) => item(`kpi.${status}`, counts[status], `is-${status}`))}
     ${item("kpi.rul", lifeText(shortest))}
     ${item("kpi.alerts", alerts ?? "—", alerts ? "is-alert" : "")}
-    ${item(stale ? "kpi.stale" : "kpi.updated", generated ? formatDateTime(generated) : t("kpi.noData"), stale ? "is-watch" : "")}`);
+    ${state.brand.name && item("brand.facility", html`<bdi>${state.brand.name}</bdi>`, "kpi-facility")}
+    ${item(stale ? "kpi.stale" : "kpi.updated", generated ? formatDateTime(generated) : t("kpi.noData"), !generated || stale ? "is-watch kpi-outdated" : "kpi-current")}`);
+}
+
+function renderBrand() {
+  const { name, logo } = state.brand;
+  show($("brand"), html`
+    ${logo ? html`<img class="brand-logo" src="${logo}" alt="">`
+      : html`<svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 9h18M7 16h18M7 23h18"/><path class="brand-rust" d="M18 16h7"/></svg>`}
+    <div><h1 dir="auto" title="${name}">${name || t("brand.name")}</h1><p>${name && `${t("brand.name")} • `}${t("brand.tagline")}</p></div>`);
+  document.title = name ? `${name} | ${t("brand.name")}` : t("doc.title");
 }
 
 function renderRegionMenu() {
@@ -194,6 +211,246 @@ function renderLegend() {
       ? html`<div class="legend-scale"><span>${t("legend.asBuilt")}</span><i style="background:${HEAT_GRADIENT}"></i><span>${t("legend.atMinimum")}</span></div>`
       : html`<ul>${["healthy", "watch", "critical"].map((status) => html`<li><i style="background:${COLORS[status]}"></i>${t(`legend.${status}`)}</li>`)}</ul>`}`);
 }
+
+// ---------------------------------------------------------------- Command search
+
+/** Everything the search can open. `run` does it. Risks come from the latest readings, whatever quarter is on screen. */
+function searchEntries() {
+  const latest = state.assets.map((asset) => assessAsset(asset, 3)).sort(bySeverity);
+  const spot = ({ asset, governing }, point, extra) => ({
+    priority: point.status === "critical" ? 1 : 4, extra, icon: "assets", status: point.status, title: `${asset.tag} ${localized(asset.name)}`,
+    detail: `${pointName(asset, point.index)} • ${point.reading.cui ? "CUI" : lifeText(point.rul)}${point.index === governing.index ? ` • ${t("inspector.governing")}` : ""}`,
+    words: `${asset.name.ar} ${asset.name.en} ${asset.material.name} ${asset.kind === "tank" ? "خزان حلقة tank course ring" : "أنبوب خط pipe line"} ${point.status === "critical" ? "حرج حرجة عاجل خطر critical urgent risk" : ""}`,
+    run: () => openSpot(asset.id, point.index),
+  });
+  return [
+    ...latest.flatMap((item) => [
+      spot(item, item.governing, item.status !== "critical"),
+      ...item.points.filter((point) => point.status === "critical" && point.index !== item.governing.index).map((point) => spot(item, point, true)),
+    ]),
+    ...TOOLS.filter(({ id }) => id !== "orders" || latest.some(({ status }) => status !== "healthy")).map(({ id, icon: symbol, words }) => ({
+      priority: 2, icon: symbol, title: t(`search.tool.${id}`), detail: t(`search.tool.${id}.about`), words, run: () => openTool(id),
+    })),
+    ...REGIONS.map(({ id, name, short }) => ({
+      priority: 3, icon: "pin", title: localized(name), detail: "", category: climateAt(id)?.estimated_iso_9223_category,
+      words: `${name.ar} ${name.en} ${short.ar} ${short.en} منطقة region`,
+      run: () => { if (compactLayout.matches) openTab(null); goToRegion(id); },
+    })),
+  ];
+}
+
+function showLatestQuarter() {
+  stopPlaying();
+  if (state.quarter !== 3) { state.quarter = 3; assess(); } else renderTimeline();
+}
+
+function openSpot(id, point) {
+  showLatestQuarter();
+  if (shownTab() === "scenario") state.tab = "assets";
+  const same = state.selected?.id === id;
+  selectAsset(id, point);
+  if (same) twin?.focusAsset(assessmentOf(id).asset);
+  $("inspector").focus({ preventScroll: true });
+}
+
+function openTool(id) {
+  if (id === "passport") openPassport();
+  else if (id === "orders") openOrder(urgentSpots(), { batch: true });
+  else {
+    openTab(id === "vision" ? "field" : id);
+    $("panel").focus({ preventScroll: true });
+    if (id === "vision") $("field-vision").scrollIntoView({ block: "start" });
+  }
+}
+
+function renderSearch() {
+  const { results, active } = state.search;
+  const option = (entry) => {
+    const index = results.indexOf(entry);
+    return html`<div class="command-option" role="option" id="command-option-${index}" data-result="${index}" aria-selected="${String(index === active)}">
+      ${icon(entry.icon)}<span><b>${entry.title}</b>${entry.detail && html`<small>${entry.detail}</small>`}</span>${entry.status && statusChip(entry.status)}${entry.category && categoryBadge(entry.category)}</div>`;
+  };
+  show($("command-list"), results.length
+    ? html`${PRIORITIES.filter((priority) => results.some((entry) => entry.priority === priority)).map((priority) => html`
+      <div role="group" aria-label="${t(`search.group.${priority}`)}"><h3 aria-hidden="true">${t(`search.group.${priority}`)}</h3>${results.filter((entry) => entry.priority === priority).map(option)}</div>`)}`
+    : html`<p class="empty" role="status">${t("search.none")}</p>`);
+  $("command-list").hidden = false;
+  $("command-input").setAttribute("aria-expanded", "true");
+  if (results.length) $("command-input").setAttribute("aria-activedescendant", `command-option-${active}`);
+  else $("command-input").removeAttribute("aria-activedescendant");
+}
+
+function runSearch() {
+  state.search = { results: rankEntries(searchEntries(), $("command-input").value), active: 0 };
+  renderSearch();
+  $("command-list").scrollTop = 0;
+}
+
+function closeSearch() {
+  $("command-list").hidden = true;
+  $("command-input").setAttribute("aria-expanded", "false");
+  $("command-input").removeAttribute("aria-activedescendant");
+}
+
+function chooseResult(index) {
+  const entry = state.search.results[index];
+  if (!entry) return;
+  $("command-input").value = "";
+  closeSearch();
+  // A visible control, so closing a dialog the result opens has somewhere to return the focus to.
+  $("region-button").focus({ preventScroll: true });
+  entry.run();
+}
+
+function searchKey(event) {
+  const { results, active } = state.search, open = !$("command-list").hidden;
+  // Enter also confirms a word in an input method, which must not open a result.
+  if (event.isComposing) return;
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    if (open) closeSearch();
+    else event.target.blur();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    if (open) chooseResult(active);
+    else runSearch();
+  } else if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+    event.preventDefault();
+    if (!open) runSearch();
+    else if (results.length) {
+      state.search.active = (active + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
+      renderSearch();
+      $(`command-option-${state.search.active}`).scrollIntoView({ block: "nearest" });
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Recommended action and guided tour
+
+const criticalNow = () => urgentNow().filter(({ status }) => status === "critical");
+
+function renderAction() {
+  const critical = criticalNow();
+  $("action-bar").hidden = state.actionHidden || !critical.length;
+  if (critical.length) show($("action-text"), html`<b>${t("action.critical", { count: critical.length })}</b><span>${t("action.worst", { tag: critical[0].asset.tag })}</span>`);
+}
+
+function simulateSavings() {
+  openTab("scenario");
+  changeScenario({ scenario: "coat", scope: "all" });
+  $("panel").focus({ preventScroll: true });
+}
+
+function orderCritical() {
+  Object.assign(state.order, { system: "sap" });
+  openOrder(criticalNow().map(({ asset, governing }) => ({ assetId: asset.id, point: governing.index })), { batch: true });
+}
+
+/** The asset the tour starts with: the most severe one. */
+const tourAsset = () => state.assets.map((asset) => assessAsset(asset, 3)).sort(bySeverity)[0].asset;
+
+function goToStep(step) {
+  state.tour = step;
+  $("app").dataset.tour = TOUR[step];
+  $("tour").hidden = false;
+  const name = TOUR[step];
+  if (name === "twin") {
+    showLatestQuarter();
+    state.selected = null;
+    openTab(null);
+    // On a phone the inspector would cover the rings the step is about.
+    if (compactLayout.matches) { goToRegion(HOME_REGION); twin?.focusAsset(tourAsset()); } else openSpot(tourAsset().id);
+  } else {
+    openTab(name === "passport" || name === "cmms" ? "data" : name);
+    if (name === "passport") $("passport-button").scrollIntoView({ block: "center" });
+    if (name === "cmms") $("orders-button").scrollIntoView({ block: "center" });
+  }
+  renderTour();
+  $("tour").querySelector("h2").focus({ preventScroll: true });
+}
+
+function renderTour() {
+  if (state.tour === null) return;
+  const name = TOUR[state.tour], last = state.tour === TOUR.length - 1;
+  show($("tour"), html`
+    <div class="tour-head"><small>${t("tour.step", { step: state.tour + 1, total: TOUR.length })}</small>
+      <span class="tour-dots" aria-hidden="true">${TOUR.map((_, index) => html`<i class="${index <= state.tour ? "is-done" : ""}"></i>`)}</span>
+      <button class="icon-button" type="button" data-tour-go="end" data-key="tour-close" aria-label="${t("close")}">${icon("close")}</button></div>
+    <h2 id="tour-title" tabindex="-1">${t(`tour.${name}`)}</h2>
+    <p id="tour-text">${t(`tour.${name}.text`, { tag: tourAsset().tag })}</p>
+    <div class="tour-actions">
+      ${state.tour > 0 && html`<button class="button" type="button" data-tour-go="previous" data-key="tour-previous">${t("tour.previous")}</button>`}
+      ${(name === "passport" || (name === "cmms" && urgentNow().length > 0)) && html`<button class="button" type="button" data-tour-go="try" data-key="tour-try">${t("tour.try")}</button>`}
+      <button class="button button-primary" type="button" data-tour-go="${last ? "end" : "next"}" data-key="tour-next">${t(last ? "tour.finish" : "tour.next")}</button>
+    </div>`);
+}
+
+function endTour() {
+  state.tour = null;
+  $("tour").hidden = true;
+  delete $("app").dataset.tour;
+  updateLayout();
+  $("tour-button").focus();
+}
+
+function moveTour(action) {
+  if (action === "end") endTour();
+  else if (action === "try") openTool(TOUR[state.tour] === "cmms" ? "orders" : "passport");
+  else goToStep(state.tour + (action === "next" ? 1 : -1));
+}
+
+// ---------------------------------------------------------------- Facility identity
+
+function brandChanged() {
+  renderBrand();
+  renderKpis();
+  if ($("passport-dialog").open) renderPassport();
+}
+
+function renderBrandForm() {
+  const { logo, notice } = state.brandDraft;
+  $("brand-preview").hidden = !logo;
+  if (logo) $("brand-preview").src = logo;
+  $("brand-remove").hidden = !logo;
+  $("brand-reset").hidden = !state.brand.name && !state.brand.logo;
+  $("brand-hint").textContent = t("brand.logoHint", { size: MAX_LOGO_MB });
+  $("brand-notice").textContent = notice ? t(notice.key, { size: MAX_LOGO_MB }) : "";
+  $("brand-notice").classList.toggle("is-error", Boolean(notice?.error));
+}
+
+function openBrand() {
+  state.brandDraft = { logo: state.brand.logo, notice: null };
+  $("brand-form").elements.name.value = state.brand.name;
+  renderBrandForm();
+  $("brand-dialog").showModal();
+}
+
+async function pickLogo(file) {
+  const draft = state.brandDraft;
+  try {
+    if (file.size > MAX_LOGO_MB * 1024 * 1024) throw new Error("The image is too large");
+    Object.assign(draft, { logo: await logoFromFile(file), notice: null });
+  } catch (error) {
+    console.error(error);
+    draft.notice = { key: "brand.badLogo", error: true };
+  }
+  renderBrandForm();
+}
+
+function saveBrand(brand) {
+  state.brand = createBrand(brand);
+  const saved = savePreference(BRAND_KEY, JSON.stringify(state.brand));
+  brandChanged();
+  if (saved) $("brand-dialog").close();
+  else {
+    state.brandDraft = { logo: state.brand.logo, notice: { key: "brand.notSaved", error: true } };
+    renderBrandForm();
+  }
+}
+
+const hasBrand = () => Boolean(state.brand.name || state.brand.logo);
+const documentBrand = () => hasBrand() && html`<div class="document-brand">${state.brand.logo && html`<img src="${state.brand.logo}" alt="">`}<b dir="auto">${state.brand.name}</b></div>`;
+const visionFooter = () => html`<footer class="report-vision"><span class="vision-mark" aria-hidden="true">2040</span><div><b>${t("vision2040.badge")} • ${t("vision2040.reference")}</b><small>${t("vision2040.note")}</small></div></footer>`;
 
 // ---------------------------------------------------------------- Asset tree
 
@@ -1723,10 +1980,10 @@ function renderPassport() {
   const outcome = checking ? verdictOf(state.passport) : passport ? null : "failed";
   show($("passport-content"), html`
     ${outcome && html`<p class="verdict is-${outcome === "intact" ? "intact" : "critical"}" role="status">${icon(outcome === "intact" ? "passport" : "alert")}<b>${t(`passport.${outcome}`)}</b></p>`}
-    ${passport && html`${passportSummary(passport, !checking)}
+    ${passport && html`${!checking && documentBrand()}${passportSummary(passport, !checking)}
       ${isTrial(passport) && html`<p class="caution">${t("passport.trial")}</p>`}
       <div class="order-table" tabindex="0" role="region" aria-label="${t("passport.points")}">${passportTable(passport)}</div>
-      <p class="hint">${t("passport.statement")}</p>
+      <p class="hint">${t("passport.statement")}${!checking && hasBrand() && ` ${t("brand.unsealed")}`}</p>
       ${!checking && html`<p class="hint">${t("passport.linkHint")}</p>`}`}`);
   $("passport-notice").textContent = notice ? t(notice.key) : "";
   $("passport-notice").classList.toggle("is-error", Boolean(notice?.error));
@@ -1756,14 +2013,15 @@ function passportClosed() {
 /** One printed page for the passport in the open dialog, with room for the signature that the fingerprint does not replace. */
 function renderPassportSheet({ passport, checking }) {
   show($("report"), html`
-    <header><div><h1>${t(checking ? "passport.verifyTitle" : "passport.title")}</h1><p>${t("brand.name")} • ${t("brand.tagline")}</p></div>
+    <header>${!checking && documentBrand()}<div><h1>${t(checking ? "passport.verifyTitle" : "passport.title")}</h1><p>${t("brand.name")} • ${t("brand.tagline")}</p></div>
       <dl><div><dt>${t("report.site")}</dt><dd>${regionName(HOME_REGION)}</dd></div><div><dt>${t("report.issued")}</dt><dd>${formatDate(passport.issuedAt)}</dd></div></dl></header>
     ${checking && html`<p class="report-notice"><b>${t(`passport.${verdictOf(state.passport)}`)}</b></p>`}
     ${isTrial(passport) && html`<p class="report-notice"><b>${t("passport.trial")}</b></p>`}
     ${passportSummary(passport)}
     ${passportTable(passport)}
-    <p class="report-small">${t("passport.statement")} ${t("report.notice")}</p>
-    <dl class="signatures">${["engineer", "signature", "signDate"].map((key) => html`<div><dt>${t(`passport.${key}`)}</dt><dd></dd></div>`)}</dl>`);
+    <p class="report-small">${t("passport.statement")} ${!checking && hasBrand() && `${t("brand.unsealed")} `}${t("report.notice")}</p>
+    <dl class="signatures">${["engineer", "signature", "signDate"].map((key) => html`<div><dt>${t(`passport.${key}`)}</dt><dd></dd></div>`)}</dl>
+    ${visionFooter()}`);
 }
 
 async function printReport() {
@@ -1828,7 +2086,7 @@ function renderReport() {
   const proposed = ordersFor(urgentSpots(), HOME_REGION, muscatNow());
   const photos = latestPhotos(state.photos);
   show($("report"), html`
-    <header><div><h1>${t("report.title")}</h1><p>${t("brand.name")} • ${t("brand.tagline")}</p></div>
+    <header>${documentBrand()}<div><h1>${t("report.title")}</h1><p>${t("brand.name")} • ${t("brand.tagline")}</p></div>
       <dl><div><dt>${t("report.site")}</dt><dd>${regionName(HOME_REGION)}</dd></div><div><dt>${t("report.period")}</dt><dd>${QUARTERS[state.quarter]} ${inspected}</dd></div>
       <div><dt>${t("report.issued")}</dt><dd>${formatDate(Date.now())}</dd></div>${state.status && html`<div><dt>${t("report.data")}</dt><dd>${formatDateTime(state.status.generated_at)}</dd></div>`}</dl></header>
     <p class="report-notice">${t("report.notice")}</p>
@@ -1858,7 +2116,8 @@ function renderReport() {
     <table class="report-finance"><tbody>${[["finance.untreated", model.untreated], ["finance.treated", model.treated], ["finance.programCost", financeNumber("programCost")], ["finance.net", model.net]].map(([key, value]) => html`<tr><th>${t(key)}</th><td>${omr(value)}</td><td>${usd(value)}</td></tr>`)}</tbody></table>
     <p class="report-small">${financeInput("scope").selectedOptions[0].textContent} • ${t("finance.region")}: ${financeInput("region").selectedOptions[0].textContent}. ${t("finance.note", { spread: RISK_ASSUMPTIONS.rateSpread, cui: RISK_ASSUMPTIONS.cuiRateFactor, rate: OMR_TO_USD })}</p>
     <h2>${t("passport.title")}</h2>
-    ${reportPassport.assessments === assessments ? html`${passportSummary(reportPassport.passport)}<p class="report-small">${t("passport.statement")}</p>` : html`<p class="report-small">${t("passport.reportHint")}</p>`}`);
+    ${reportPassport.assessments === assessments ? html`${passportSummary(reportPassport.passport)}<p class="report-small">${t("passport.statement")}${hasBrand() && ` ${t("brand.unsealed")}`}</p>` : html`<p class="report-small">${t("passport.reportHint")}</p>`}
+    ${visionFooter()}`);
 }
 
 // ---------------------------------------------------------------- Layout and actions
@@ -1874,7 +2133,7 @@ function updateLayout(animate = true) {
   if (compact) {
     const sheet = inspector ?? panel;
     padding.top = inspector ? 125 : 160;
-    padding.bottom = sheet ? window.innerHeight - sheet.top : 190;
+    padding.bottom = sheet ? window.innerHeight - sheet.top : state.tour === null ? 190 : 280;
     // Keep clear of the map tools, which sit on the end side while no sheet is open.
     if (!sheet) padding[getLanguage() === "ar" ? "left" : "right"] = 64;
   } else {
@@ -1979,6 +2238,7 @@ function assess() {
   renderKpis();
   renderTimeline();
   renderInspector();
+  renderAction();
   // New readings, so the map is drawn again even when the open panel is the same.
   drawnTab = undefined;
   renderPanel();
@@ -2016,15 +2276,17 @@ function applyLanguage() {
   const language = getLanguage();
   document.documentElement.lang = language;
   document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
-  document.title = t("doc.title");
   for (const node of document.querySelectorAll("[data-i18n]")) node.textContent = t(node.dataset.i18n);
   for (const node of document.querySelectorAll("[data-i18n-placeholder]")) node.placeholder = t(node.dataset.i18nPlaceholder);
+  for (const node of document.querySelectorAll("[data-i18n-alt]")) node.alt = t(node.dataset.i18nAlt);
   for (const node of document.querySelectorAll("[data-i18n-title]")) node.title = t(node.dataset.i18nTitle);
   for (const node of document.querySelectorAll("[data-i18n-label]")) {
     node.setAttribute("aria-label", t(node.dataset.i18nLabel));
     if (node.dataset.tool) node.title = t(node.dataset.i18nLabel);
   }
   for (const span of $("language-button").children) span.classList.toggle("is-active", span.lang === language);
+  renderBrand();
+  renderTour();
   renderBasemapButton();
   renderRegionMenu();
   renderLegend();
@@ -2043,7 +2305,7 @@ function readPreference(key) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
 function savePreference(key, value) {
-  try { localStorage.setItem(key, value); } catch { /* not persisted */ }
+  try { localStorage.setItem(key, value); return true; } catch { return false; }
 }
 
 function switchLanguage() {
@@ -2119,12 +2381,47 @@ function bindEvents() {
     if (!$("region-menu").hidden) $("region-menu").querySelector('[aria-current="true"]')?.focus();
   });
   onData("region-menu", "region", (id) => { goToRegion(id || null); $("region-button").focus(); });
+  on("command-input", "focus", runSearch);
+  on("command-input", "input", runSearch);
+  on("command-input", "keydown", searchKey);
+  on("command-input", "blur", closeSearch);
+  // Keeps the focus in the field, so the list is still open when the click arrives.
+  on("command-list", "pointerdown", (event) => event.preventDefault());
+  on("command-list", "mousedown", (event) => event.preventDefault());
+  onData("command-list", "result", (index) => chooseResult(Number(index)));
+
+  on("action-simulate", "click", simulateSavings);
+  on("action-order", "click", orderCritical);
+  on("action-dismiss", "click", () => { state.actionHidden = true; renderAction(); $("language-button").focus(); });
+  on("tour-button", "click", () => goToStep(0));
+  onData("tour", "tour-go", moveTour);
+
+  on("brand-button", "click", openBrand);
+  on("brand-close", "click", () => $("brand-dialog").close());
+  on("brand-choose", "click", () => $("brand-file").click());
+  on("brand-file", "change", (event) => {
+    const [file] = event.target.files;
+    if (file) pickLogo(file);
+    event.target.value = "";
+  });
+  on("brand-remove", "click", () => { state.brandDraft = { logo: null, notice: null }; renderBrandForm(); $("brand-choose").focus(); });
+  on("brand-reset", "click", () => saveBrand({}));
+  on("brand-form", "submit", (event) => { event.preventDefault(); saveBrand({ name: event.target.elements.name.value, logo: state.brandDraft.logo }); });
+  $("brand-form").elements.name.maxLength = MAX_NAME;
+
   document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest(".command")) $("command-input").blur();
     if (!event.target.closest(".region-picker")) toggleRegionMenu(false);
   });
   document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.code === "KeyK" && !document.querySelector("dialog[open]")) {
+      event.preventDefault();
+      $("command-input").focus();
+      return;
+    }
     if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
     if (!$("region-menu").hidden) { toggleRegionMenu(false); $("region-button").focus(); }
+    else if (state.tour !== null) endTour();
     else if (state.selected) closeInspector();
     else if (state.tab && compactLayout.matches) openTab(null);
   });
@@ -2257,7 +2554,10 @@ function bindEvents() {
   });
   onData("field-queue", "delete", deleteReading);
   onData("field-queue", "queue", (action) => (action === "sync" ? runSync() : exportReadings()));
-  window.addEventListener("storage", (event) => { if (event.key === queue.key) refreshRecords(); });
+  window.addEventListener("storage", (event) => {
+    if (event.key === queue.key) refreshRecords();
+    if (event.key === BRAND_KEY) { state.brand = readBrand(event.newValue); brandChanged(); }
+  });
   on("update-button", "click", () => applyUpdate());
   on("install-button", "click", () => install());
 
@@ -2366,6 +2666,7 @@ function showTooltip(hit) {
 }
 
 setLanguage(readPreference(LANGUAGE_KEY) ?? "ar");
+state.brand = readBrand(readPreference(BRAND_KEY));
 state.account = savedAccount(() => localStorage);
 state.records = accountRecords();
 rebuildAssets();
