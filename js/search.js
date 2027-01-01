@@ -5,7 +5,7 @@ export const PRIORITIES = [1, 2, 3, 4];
 
 /** The strategic tools in the order they are offered. `words` are extra search terms in both languages. */
 export const TOOLS = [
-  { id: "scenario", icon: "scenario", words: "ماذا لو محاكي محاكاة توفير ميزانية كلفة تكلفة دورة الحياة what if simulator savings budget lcc life cycle cost defer coat wash" },
+  { id: "scenario", icon: "scenario", words: "القرار والمخاطر المخاطر المالية خطر خطة موجات موجز decision risk plan waves brief ماذا لو محاكي محاكاة توفير ميزانية كلفة تكلفة دورة الحياة what if simulator savings budget lcc life cycle cost defer coat wash" },
   { id: "passport", icon: "passport", words: "جواز السلامة الموثق بصمة تأمين رقابة integrity passport sha-256 fingerprint qr insurance audit" },
   { id: "mission", icon: "mission", words: "مخطط مهام مهمة الروبوتات روبوت زاحف طقس تنبؤ نافذة 3d robot robotics crawler mission path weather forecast window" },
   { id: "vision", icon: "camera", words: "التشخيص الفحص البصري صورة صور كاميرا صدأ طلاء iso 4628 visual inspection photo camera rust ri grade" },

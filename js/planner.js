@@ -8,6 +8,15 @@ const WINDOW_MONTHS = 2;
 const LEAD_DAYS = 14;
 const IMMEDIATE_DAYS = 30;
 
+/** Average share of the bare corrosion rate that remains under a barrier coating over its design life (ISO 12944-5). */
+export const COATING_FACTOR = 0.22;
+export const COATING_LIFE_YEARS = 12;
+/**
+ * A wall with less life than this at the bare rate would reach T-min before its coating is renewed, so its thinnest part
+ * is patched and the plate needs a physical assessment: coating cannot restore steel.
+ */
+export const PATCH_BELOW_YEARS = COATING_LIFE_YEARS * COATING_FACTOR;
+
 const addDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 const addMonths = (month, count) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1 + count, 1)).toISOString().slice(0, 7);
 const lastDay = (month) => addDays(`${addMonths(month, 1)}-01`, -1);
@@ -100,23 +109,33 @@ function scopeOf({ reading, status }, grade) {
   return status === "watch" || grade === 3 ? "partial" : "touchUp";
 }
 
-/** Cost of coating `area` m² of an asset in one campaign, with `steelArea` m² of new plate where the wall needs it. */
-export function coatingCost(asset, coating, area, steelArea = 0) {
-  const items = [["coating", area * COATINGS[coating].rate], ["access", area * COST_RATES.access[asset.kind]]];
-  if (asset.insulated) items.push(["insulation", area * COST_RATES.insulation]);
-  if (steelArea) items.push(["steel", steelArea * COST_RATES.steel]);
-  items.push(["mobilisation", COST_RATES.mobilisation]);
+/**
+ * Cost of coating `area` m² of an asset in one campaign, with `steelArea` m² of new plate where the wall needs it.
+ * `rates` may replace any placeholder with a contract rate; `rates.coating` then applies to every coating system.
+ */
+export function coatingCost(asset, coating, area, steelArea = 0, rates = COST_RATES) {
+  const items = [["coating", area * (rates.coating ?? COATINGS[coating].rate) * (rates.coatingScale ?? 1)], ["access", area * rates.access[asset.kind]]];
+  if (asset.insulated) items.push(["insulation", area * rates.insulation]);
+  if (steelArea) items.push(["steel", steelArea * rates.steel]);
+  items.push(["mobilisation", rates.mobilisation]);
   const direct = items.reduce((sum, [, omr]) => sum + omr, 0);
-  items.push(["engineering", direct * COST_RATES.engineering], ["contingency", direct * COST_RATES.contingency]);
+  items.push(["engineering", direct * rates.engineering], ["contingency", direct * rates.contingency]);
   const total = items.reduce((sum, [, omr]) => sum + omr, 0);
-  return { items, total, low: total * (1 - COST_RATES.spread), high: total * (1 + COST_RATES.spread) };
+  return { items, total, low: total * (1 - rates.spread), high: total * (1 + rates.spread) };
+}
+
+/** Cost of doing several plans of one asset in a single visit, so the crew is mobilised once. */
+export function campaignCost(asset, plans, rates = COST_RATES) {
+  if (!plans.length) return { items: [], total: 0, low: 0, high: 0 };
+  const sum = (key) => plans.reduce((total, plan) => total + plan[key], 0);
+  return coatingCost(asset, plans[0].coating, sum("area"), sum("steelArea"), rates);
 }
 
 /**
  * Plan for `point` of `asset` under the climate of one region. `profile` may be null (no window is proposed then), and
  * `grade` is the ISO 4628-3 degree of the latest photo, or null. The photo can widen the work but never postpone it.
  */
-export function planMaintenance({ asset, point, profile, category, grade = null, today }) {
+export function planMaintenance({ asset, point, profile, category, grade = null, today, rates = COST_RATES, patchBelow = PATCH_BELOW_YEARS }) {
   const { deadline, urgency } = deadlineOf(point, today);
   const season = profile && chooseWindow(profile, today, deadline);
   const window = urgency !== "immediate" && season?.window;
@@ -125,14 +144,14 @@ export function planMaintenance({ asset, point, profile, category, grade = null,
   const coating = chooseCoating(asset, category);
   const scope = scopeOf(point, grade);
   const area = surfaceArea(asset, point.index) * SCOPE_SHARE[scope];
-  const steelRepair = point.rul < 2;
-  const steelArea = steelRepair ? surfaceArea(asset, point.index) * COST_RATES.steelShare : 0;
+  const steelRepair = point.rul < patchBelow;
+  const steelArea = steelRepair ? surfaceArea(asset, point.index) * rates.steelShare : 0;
   const elapsed = Math.max(0, (Date.parse(finish) - Date.parse(point.reading.date)) / (365.2425 * DAY_MS));
   return {
     urgency, deadline, start, finish, window: window || null, ideal: season?.ideal ?? null, peak: season?.peak ?? null,
     /** True when remaining life does not allow waiting for the best season. */
     early: Boolean(season) && season.ideal.from !== (window || null)?.from,
-    coating, scope, area, thicknessAtFinish: Math.max(0, point.reading.thickness - point.rate * elapsed),
-    steelRepair, coatingDue: grade !== null && grade >= 3, cost: coatingCost(asset, coating, area, steelArea),
+    coating, scope, area, steelArea, thicknessAtFinish: Math.max(0, point.reading.thickness - point.rate * elapsed),
+    steelRepair, coatingDue: grade !== null && grade >= 3, cost: coatingCost(asset, coating, area, steelArea, rates),
   };
 }
