@@ -15,13 +15,17 @@ import { createEvidenceStore, latestPhotos, photosAt } from "./evidence.js";
 import {
   METHODS, assessWith, createId, createQueue, createRecord, findProblem, oldestFirst, parseThickness, quarterOf, toCsv, toUpdates, today,
 } from "./field.js";
-import { WEATHER_LIMITS, WORK_HOURS, dailyWindows, firstWindow, forecastUrl, readForecast } from "./forecast.js";
+import { WEATHER_LIMITS, WORK_HOURS, blockerOf, forecastUrl, readForecast } from "./forecast.js";
 import { AREAS, HOME_REGION, INSPECTION_DATES, REGIONS, SAMPLE_CSV, applyInspections, createAssets } from "./plant.js";
 import {
   englishBriefing, englishNotes, formatDate, formatDateTime, formatDay, formatDuration, formatMonth, formatNumber, formatPacketTime, getLanguage, lifeText, localized,
   pointName, recommendation, seaName, setLanguage, standard, t,
 } from "./i18n.js";
-import { MAX_WAYPOINTS, ROBOT, compass, createWaypoint, missionFile, planMission } from "./mission.js";
+import { MAX_WAYPOINTS, ROBOT, ROBOT_RANGES, cleanRobot, compass, crawlerBlocker, createWaypoint, missionFile } from "./mission.js";
+import {
+  LIMITS, LIMIT_RANGES, cleanLimits, crewBrief, decompose, issueText, missionExtras, missionPreset, missionProfile, missionWeather, optimizeRoute, powerPlan, readinessOf,
+  slotText, swapText,
+} from "./mission-engine.js";
 import { COATINGS, COATING_LIFE_YEARS, COST_RATES, filmThickness, planMaintenance, seasonalProfile } from "./planner.js";
 import { startServiceWorker, watchConnection, watchInstall } from "./offline.js";
 import { issuePassport, passportFile, passportInLink, qrSegments, verifyLink, verifyPassport } from "./passport.js";
@@ -54,6 +58,10 @@ const CARD_MS = 20 * 1000;
 const DEFAULT_AMBIENT_C = 30;
 const CODES_KEY = "rasd-cmms-codes";
 const FORECAST_KEY = "rasd-forecast";
+const CRAWLER_KEY = "rasd-crawler";
+/** How the crawler form shows a value kept in SI units: a share as a percentage, and mounting in minutes. */
+const CRAWLER_UNITS = { usable: 100, mounting: 1 / 60 };
+const MAX_UNDO = 30;
 const FORECAST_FRESH_MS = 60 * 60 * 1000;
 const GRADE_COLORS = ["#10b981", "#84cc16", "#facc15", "#f59e0b", "#f97316", "#ef4444"];
 /** The guided tour, in the order of value to the client. */
@@ -85,7 +93,10 @@ const state = {
   decision: { mode: "plan", course: null, notice: null },
   // `verdict` is null for a passport issued here and the result of the check for one opened from a link.
   passport: { passport: null, verdict: null, checking: false, notice: null },
-  mission: { waypoints: [], full: false }, forecast: { hours: null, at: null, failed: false, loading: false },
+  // `aside` holds the spots kept out of the route because a crawler cannot work on them, and `history` what undo goes back to.
+  // `better` is the optimizer's answer for the route on screen, `applied` the one just used, and `language` of the crew brief null for the interface's.
+  mission: { waypoints: [], aside: [], history: [], better: null, applied: null, notice: null, language: null, crewNotice: null },
+  crawler: readCrawler(), forecast: { hours: null, at: null, failed: false, loading: false },
   planRegion: HOME_REGION, order: { spots: null, system: "sap", format: "json" },
   brand: createBrand(), brandDraft: { logo: null, notice: null }, actionHidden: false,
   // `tour` is the index of the open step, or null.
@@ -739,7 +750,7 @@ function adoptAccount() {
     state.packets = [];
     state.photos = [];
     state.order.spots = null;
-    state.mission.waypoints = [];
+    Object.assign(state.mission, { waypoints: [], aside: [], history: [], applied: null, notice: null, crewNotice: null });
     routeChanged();
     if (!state.passport.checking) $("passport-dialog").close();
     $("order-dialog").close();
@@ -1753,9 +1764,13 @@ function optionRows() {
 }
 
 /** Work orders follow the readings at the long-term rate, whatever stress test the panel is showing. */
-function urgentOrders() {
+function urgentEntries() {
   const { basis, severity, scope } = state.scenario, [urgent] = (basis === "long" && severity === 1 ? decision : decide(scope, REPORT_BASIS)).plan.waves;
-  return urgent.entries.map((item) => ({ assetId: item.asset.id, point: item.governing.index }));
+  return urgent.entries;
+}
+
+function urgentOrders() {
+  return urgentEntries().map((item) => ({ assetId: item.asset.id, point: item.governing.index }));
 }
 
 function actionsMarkup({ entry, asset, index }) {
@@ -1765,6 +1780,7 @@ function actionsMarkup({ entry, asset, index }) {
       ${(entry || urgent.length > 0) && html`<button class="button" type="button" data-decide="order" data-key="order">${icon("order")}${entry ? t("decision.order", { point: pointName(asset, index) }) : t("decision.orders", { count: urgent.length })}</button>`}
       ${entry && html`<a class="button button-dispatch" href="${whatsAppLink(latestAssessment(asset.id))}" target="_blank" rel="noopener noreferrer" data-key="dispatch">${icon("chat")}${t("decision.whatsapp")}</a>`}
       ${target && html`<button class="button" type="button" data-decide="measure" data-key="measure">${icon("field")}${entry ? t("field.new") : unbroken(t("decision.measure", { tag: target.asset.tag }))}</button>`}
+      ${(entry || urgent.length > 0) && html`<button class="button" type="button" data-decide="mission" data-key="mission">${icon("mission")}${t("mission.plan")}</button>`}
       <button class="button" type="button" data-decide="passport" data-key="passport">${icon("passport")}${t("decision.passport")}</button>
     </div>
     ${(basis !== "long" || severity !== 1) && html`<p class="hint">${t("decision.orderBasis")}</p>`}
@@ -1923,6 +1939,11 @@ function decideAction(action) {
   const { entry, asset, index } = decisionFocus();
   if (action === "copy") copyBrief();
   else if (action === "passport") openPassport(entry?.asset.id);
+  else if (action === "mission") {
+    const entries = entry ? [entry] : urgentEntries();
+    openTab("mission");
+    addPreset("urgent", entries);
+  }
   else if (action === "measure") {
     const { next } = decision.trust;
     if (entry) measureAt(asset, index);
@@ -1939,18 +1960,43 @@ function decideAction(action) {
 
 // ---------------------------------------------------------------- Robot mission and weather window
 
+function readCrawler() {
+  let saved = null;
+  try { saved = JSON.parse(readPreference(CRAWLER_KEY)); } catch { /* unreadable: the reference values apply */ }
+  return { robot: cleanRobot(saved?.robot), limits: cleanLimits(saved?.limits) };
+}
+
+function planRoute() {
+  const { mission, crawler } = state;
+  mission.better = mission.waypoints.length ? optimizeRoute(mission.waypoints, state.assets, crawler.robot) : null;
+  route = mission.better?.before ?? null;
+}
+
 function routeChanged() {
-  route = state.mission.waypoints.length ? planMission(state.mission.waypoints, state.assets) : null;
+  planRoute();
   if (shownTab() !== "mission") return;
   renderMission();
   twin?.setMission(route);
 }
 
-function addWaypoints(waypoints) {
-  const room = MAX_WAYPOINTS - state.mission.waypoints.length;
-  state.mission.waypoints.push(...waypoints.slice(0, room));
-  state.mission.full = waypoints.length > room;
+/** Every change of the mission goes through here, so one press of undo takes back exactly one of them. */
+function changeMission(next, notice = null) {
+  const { mission } = state, { waypoints, aside } = mission;
+  mission.history = [...mission.history, { waypoints, aside }].slice(-MAX_UNDO);
+  Object.assign(mission, { applied: null, crewNotice: null }, next, { notice });
   routeChanged();
+}
+
+function undoMission() {
+  const { mission } = state;
+  if (!mission.history.length) return;
+  Object.assign(mission, mission.history.at(-1), { history: mission.history.slice(0, -1), applied: null, notice: null, crewNotice: null });
+  routeChanged();
+}
+
+function addWaypoints(waypoints, next = {}, notice = null) {
+  const current = state.mission.waypoints, room = MAX_WAYPOINTS - current.length;
+  changeMission({ ...next, waypoints: [...current, ...waypoints.slice(0, room)] }, waypoints.length > room ? { key: "mission.full", params: { max: MAX_WAYPOINTS } } : notice);
 }
 
 function addWaypoint(assetId, index, spot) {
@@ -1961,9 +2007,38 @@ function addWaypoint(assetId, index, spot) {
   form.point.value = String(index);
 }
 
-function changeWaypoints(waypoints) {
-  Object.assign(state.mission, { waypoints, full: false });
-  routeChanged();
+const isSpot = (a) => (b) => a.assetId === b.assetId && a.index === b.index;
+const presetOf = (source, entries) => missionPreset(source, { entries, assessments: state.assets.map(({ id }) => latestAssessment(id)) });
+const urgentWave = () => decide("all", REPORT_BASIS).plan.waves[0].entries;
+
+/** Adds what a crawler can reach and lists the rest beside the route, in plant order so the first walk is already short. */
+function addPreset(source, entries = urgentWave()) {
+  const { waypoints, aside } = state.mission, { ready, blocked } = presetOf(source, entries);
+  const place = ({ assetId }) => state.assets.findIndex(({ id }) => id === assetId);
+  const added = ready.filter((spot) => !waypoints.some(isSpot(spot))).sort((a, b) => place(a) - place(b));
+  const kept = blocked.filter((spot) => !aside.some(isSpot(spot))).map(({ assetId, index }) => ({ assetId, index }));
+  addWaypoints(added.map(({ asset, index }) => createWaypoint(asset, index)), { aside: [...aside, ...kept] }, { key: "mission.added", params: { added: added.length, blocked: blocked.length } });
+}
+
+/** Spots kept out of the route, as long as they are still blocked and not in it. */
+function asideSpots() {
+  return state.mission.aside.flatMap(({ assetId, index }) => {
+    const asset = state.assets.find(({ id }) => id === assetId), blocker = crawlerBlocker(asset, index);
+    return blocker && !state.mission.waypoints.some(isSpot({ assetId, index })) ? [{ asset, index, blocker }] : [];
+  });
+}
+
+function setBlockedAside() {
+  const { waypoints, aside } = state.mission;
+  const isBlocked = ({ assetId, index }) => crawlerBlocker(state.assets.find(({ id }) => id === assetId), index);
+  const moved = waypoints.filter(isBlocked).filter((spot, at, all) => all.findIndex(isSpot(spot)) === at && !aside.some(isSpot(spot)));
+  changeMission({ waypoints: waypoints.filter((waypoint) => !isBlocked(waypoint)), aside: [...aside, ...moved.map(({ assetId, index }) => ({ assetId, index }))] });
+}
+
+function applyOrder(kind) {
+  const { better } = state.mission;
+  if (kind === "faster") changeMission({ waypoints: better.faster.waypoints, applied: { before: better.before, after: powerPlan(better.faster.waypoints, state.assets, state.crawler.robot) } });
+  else changeMission({ waypoints: better.waypoints, applied: { before: better.before, after: better.after } });
 }
 
 function renderMissionPoints() {
@@ -1973,72 +2048,270 @@ function renderMissionPoints() {
   point.value = Number(chosen) < asset.points.length ? chosen || "0" : "0";
 }
 
+const missionWeatherNow = (plan) => missionWeather({ plan, hours: state.forecast.hours, now: muscatNow(), limits: state.crawler.limits });
+
+/** Everything said about the mission on screen: the plan, its weather, and whether it can run. */
+function missionNow() {
+  const plan = route ?? powerPlan([], state.assets, state.crawler.robot), weather = missionWeatherNow(plan);
+  return { plan, weather, readiness: readinessOf({ plan, weather }), aside: asideSpots() };
+}
+
+const crewText = () => {
+  const language = state.mission.language ?? getLanguage();
+  return { language, text: crewBrief({ ...missionNow(), site: region(HOME_REGION).name, date: today(), robot: state.crawler.robot, language }) };
+};
+
 function renderMission() {
   const { asset: select } = $("mission-form").elements, chosen = select.value || state.selected?.id || state.assets[0].id;
   show(select, html`${state.assets.map(({ id, tag, name }) => html`<option value="${id}">${tag} • ${localized(name)}</option>`)}`);
   select.value = chosen;
   renderMissionPoints();
 
-  const plan = route ?? planMission([], state.assets), empty = !plan.stops.length;
+  const now = missionNow(), { plan, weather, aside } = now, empty = !plan.stops.length, { robot } = state.crawler;
+  show($("mission-verdict"), readinessMarkup(now));
   const metric = (label, value, note) => html`<div class="metric"><span>${t(label)}</span><strong>${value}</strong><small>${note}</small></div>`;
-  show($("mission-summary"), html`<div class="metrics">
-    ${metric("mission.length", measure(plan.crawl, "m", 1), t("mission.lengthNote", { count: plan.stops.length, carried: formatNumber(plan.carried) }))}
-    ${metric("mission.scan", formatDuration(plan.scan), t("mission.scanNote", { speed: ROBOT.speed, dwell: ROBOT.dwell }))}
-    ${metric("mission.batteries", plan.batteries, t("mission.batteriesNote", { energy: formatNumber(plan.energy), pack: ROBOT.pack }))}
-    ${metric("mission.total", formatDuration(plan.total), t("mission.totalNote"))}</div>`);
-  $("mission-notice").textContent = state.mission.full ? t("mission.full", { max: MAX_WAYPOINTS }) : "";
-  $("mission-critical").disabled = !urgentSpots().length;
-  $("mission-export").disabled = empty;
+  show($("mission-summary"), empty ? html`` : html`<div class="metrics">
+    ${metric("mission.total", formatDuration(plan.total), t("mission.totalNote"))}
+    ${metric("mission.batteries", plan.batteries, t("mission.batteriesNote", { energy: formatNumber(plan.energy, plan.energy < 10 ? 1 : 0), pack: formatNumber(robot.pack) }))}
+    ${metric("mission.length", measure(plan.crawl, "m", 1), t("mission.lengthNote", { last: formatNumber(plan.stops.at(-1).driven, 1), carried: formatNumber(plan.carried) }))}
+    ${metric("mission.scan", formatDuration(plan.scan), t("mission.scanNote", { speed: robot.speed, dwell: robot.dwell }))}</div>`);
+  show($("mission-better"), betterMarkup());
+  show($("mission-profile"), empty ? html`` : html`<h3>${t("profile.title")}</h3>${profileChart(plan)}`);
 
-  const insulated = [...new Set(plan.stops.filter(({ asset }) => asset.insulated).map(({ asset }) => asset.tag))];
-  show($("mission-route"), html`
-    <h3>${t("mission.route")}</h3>
-    ${empty ? html`<p class="hint">${t("mission.empty")}</p>` : html`
-      <ol class="queue waypoints">${plan.stops.map(({ waypoint, asset, driven, arrival }, order) => html`<li>
-        <b class="stop-number">${order + 1}</b>
-        <div><span><b dir="ltr">${asset.tag}</b> ${pointName(asset, waypoint.index)}</span>
-          <small>${t(asset.kind === "tank" ? "mission.stopTank" : "mission.stopPipe", {
-            height: formatNumber(waypoint.z, 1), driven: formatNumber(driven, 1), time: formatDuration(arrival),
-            bearing: asset.kind === "tank" && formatNumber(compass(waypoint.azimuth)), chainage: asset.kind === "pipe" && formatNumber(waypoint.chainage, 1),
-          })}</small></div>
-        <button class="icon-button" type="button" data-stop="${order}" data-key="stop-${order}" aria-label="${t("mission.remove", { n: order + 1 })}">${icon("trash")}</button></li>`)}</ol>
-      ${insulated.length > 0 && html`<p class="caution">${t("mission.insulated", { tags: insulated.join(", ") })}</p>`}
-      <div class="button-row"><button class="button" type="button" data-route="undo" data-key="route-undo">${t("mission.undo")}</button>
-        <button class="button" type="button" data-route="clear" data-key="route-clear">${t("mission.clear")}</button></div>`}`);
-  renderForecast(plan);
+  const entries = urgentWave();
+  for (const [id, key, source] of [["mission-critical", "mission.addCritical", "urgent"], ["mission-unmeasured", "mission.addUnmeasured", "unmeasured"]]) {
+    const { ready, blocked } = presetOf(source, entries), count = ready.length + blocked.length;
+    $(id).querySelector("span").textContent = t(key, { count });
+    $(id).disabled = !count;
+  }
+  const { notice } = state.mission;
+  $("mission-notice").textContent = notice ? t(notice.key, notice.params) : "";
+  show($("mission-aside"), aside.length ? html`<h3>${t("aside.title")}</h3><ul class="queue aside-list">${aside.map(({ asset, index, blocker }) => html`<li>
+      <div><span><b dir="ltr">${asset.tag}</b> ${pointName(asset, index)}</span><small>${t(`blocker.${blocker}`)}</small></div>
+      <button type="button" data-aside="inspect" data-asset="${asset.id}" data-point="${index}" data-key="aside-inspect-${asset.id}-${index}">${t("aside.inspect")}</button>
+      <button type="button" data-aside="add" data-asset="${asset.id}" data-point="${index}" data-key="aside-add-${asset.id}-${index}">${t("aside.add")}</button></li>`)}</ul>` : html``);
+  show($("mission-route"), routeMarkup(plan));
+  renderForecast(weather);
+  renderCrew(empty);
+  renderCrawlerDetail(plan);
 }
 
-const windowHours = ({ from, to }) => html`<bdi dir="ltr">${from.slice(11)}–${to.slice(11)}</bdi>`;
-const forecastDays = () => (state.forecast.hours ? dailyWindows(state.forecast.hours, muscatNow()) : []);
+function readinessMarkup({ plan, weather, readiness }) {
+  const { level, issues } = readiness, tone = { go: COLORS.healthy, conditional: COLORS.watch, nogo: COLORS.critical, empty: "#9db3bd" }[level];
+  if (level === "empty") return html`<div class="decision-card" style="--status:${tone}"><h3>${t("ready.level.empty")}</h3><p>${t("ready.start")}</p></div>`;
+  const before = plan.swaps.map((swap) => swap.before + 1).join(", ");
+  return html`<div class="decision-card readiness" style="--status:${tone}">
+    <small>${t("ready.label")}</small><h3>${t(`ready.level.${level}`)}</h3>
+    ${issues.length ? html`<ul>${issues.map((issue) => html`<li class="is-${issue.severity}">${unbroken(issueText(issue, weather.limits))}</li>`)}</ul>` : html`<p>${t("ready.clear")}</p>`}
+    ${issues.some(({ code }) => code === "insulated" || code === "cui") && html`<button class="button" type="button" data-ready="aside" data-key="ready-aside">${t("ready.setAside")}</button>`}
+    <dl>
+      <div><dt>${t("ready.window")}</dt><dd>${!weather.loaded ? t("ready.unknownWindow") : weather.inspection ? slotText(weather.inspection) : t("ready.windowNone")}</dd></div>
+      <div><dt>${t("ready.swaps")}</dt><dd>${plan.swaps.length ? t("ready.swapsAt", { count: plan.swaps.length, stops: `\u2066${before}\u2069` }) : plan.overruns.length ? "—" : t("ready.swapsNone")}</dd></div></dl>
+    <p class="steel">${t("ready.steel")}</p></div>`;
+}
 
-function renderForecast(plan) {
-  const { at, failed, loading } = state.forecast, days = forecastDays();
-  if (!days.length) {
+/** Before and after of an order, or the plain statement that nothing better was found. */
+function betterMarkup() {
+  const { better, applied, waypoints } = state.mission;
+  if (waypoints.length < 2 || !better) return html``;
+  const metres = (value) => measure(value, "m", 1), count = (value) => ltrText(formatNumber(value)), watts = (value) => measure(value, "Wh", 1);
+  const compare = ({ before, after }) => {
+    // The saving is taken from the figures as shown, so the row always adds up.
+    const row = (key, field, format, step = 0.1) => {
+      const shown = (value) => Math.round(value / step) * step, saved = shown(before[field]) - shown(after[field]);
+      return html`<tr><th scope="row">${t(key)}</th><td>${format(before[field])}</td><td>${format(after[field])}</td><td>${Math.abs(saved) < 0.05 ? "—" : html`<b class="${saved > 0 ? "is-gain" : "is-loss"}">${saved < 0 && "+"}${format(Math.abs(saved))}</b>`}</td></tr>`;
+    };
+    return html`<table class="compare"><thead><tr><td></td><th>${t("better.before")}</th><th>${t("better.after")}</th><th>${t("better.saved")}</th></tr></thead><tbody>
+      ${row("better.time", "total", formatDuration, 60)}${row("better.mountings", "mountings", count)}${row("better.crawl", "crawl", metres)}${row("better.carried", "carried", metres)}${row("better.energy", "energy", watts)}</tbody></table>`;
+  };
+  const costs = better.faster && [["crawl", "better.moreCrawl", 1, 0.05], ["carried", "better.moreCarried", 1, 0.05], ["batteries", "better.morePacks", 0, 0.5]]
+    .filter(([field, , , least]) => -better.faster.saved[field] >= least).map(([field, key, digits]) => t(key, { value: formatNumber(-better.faster.saved[field], digits) }));
+  const faster = better.faster && html`<div class="note"><p>${t("better.faster", { time: formatDuration(better.faster.saved.seconds), costs: costs.join(" • ") })}</p>
+    <button type="button" data-better="faster" data-key="better-faster">${t("better.fasterApply")}</button></div>`;
+  if (applied) {
+    return html`<div class="better is-applied"><h4>${t("better.applied")}</h4>${compare(applied)}
+      <button class="button" type="button" data-better="undo" data-key="better">${t("better.undo")}</button></div>${faster}`;
+  }
+  if (better.improved) {
+    return html`<div class="better"><h4>${t("better.title")}</h4>${compare(better)}<p class="hint">${t(better.exact ? "better.exact" : "better.found")}</p>
+      <button class="button button-primary" type="button" data-better="apply" data-key="better">${icon("sync")}${t("better.apply")}</button></div>${faster}`;
+  }
+  return html`<div class="note is-quiet"><p><b>${t(better.exact ? "better.best" : "better.none")}</b>${better.exact && t("better.bestWhy")}</p></div>${faster}`;
+}
+
+/** Height along the driven metres, the swaps on the ground, and the battery left. Each asset keeps a readable width. */
+function profileChart(plan) {
+  const [left, right, top, ground, full, flat] = [32, 372, 30, 118, 148, 170];
+  const visits = missionProfile(plan, state.crawler.robot), gap = visits.length > 8 ? 4 : 18, room = right - left - gap * (visits.length - 1);
+  const least = Math.min(36, (room / visits.length) * 0.6), spare = room - least * visits.length;
+  const tallest = Math.max(3, ...plan.stops.map(({ waypoint }) => waypoint.z)), y = (z) => ground - (z / tallest) * (ground - top);
+  const charge = (share) => flat - share * (flat - full), fixed = (value) => value.toFixed(1);
+  let edge = left;
+  const placed = visits.map((visit) => {
+    const length = visit.to - visit.from, start = edge, width = least + spare * (plan.crawl ? length / plan.crawl : 1 / visits.length);
+    edge += width + gap;
+    return { ...visit, start, width, x: (metres) => start + (length ? (metres - visit.from) / length : 0.5) * width };
+  });
+  const line = (points, x) => points.map(({ metres, z }, i) => `${i ? "L" : "M"}${fixed(x(metres))} ${fixed(y(z))}`).join("");
+  const dots = placed.flatMap(({ points, x }) => points.filter(({ stop }) => stop !== null).map(({ metres, z, stop }) => ({ stop, x: x(metres), y: y(z) })));
+  let labelled = -Infinity;
+  const last = plan.stops.at(-1).driven, lastX = dots.at(-1).x, back = plan.crawl - last;
+  const battery = placed.map(({ points, x, swap, start, width }, i) =>
+    `${swap ? `V${charge(1)}` : ""}${i ? "L" : "M"}${fixed(start)} ${fixed(charge(points[0].left))}${points.map((point) => `L${fixed(x(point.metres))} ${fixed(charge(point.left))}`).join("")}L${fixed(start + width)} ${fixed(charge(points.at(-1).left))}`).join("");
+  const unit = t("profile.height");
+  return html`
+    <svg class="chart profile" viewBox="0 0 380 180" role="img" aria-label="${t("profile.label", { crawl: formatNumber(plan.crawl, 1), height: formatNumber(tallest, 1), swaps: plan.swaps.length })}">
+      <path class="grid" d="M${left} ${top}H${right}M${left} ${full}H${right}M${left} ${flat}H${right}"/><path class="ground" d="M${left} ${ground}H${right}"/>
+      <text x="27" y="${top + 4}" text-anchor="end">${formatNumber(tallest, 1)}</text><text x="27" y="${ground + 4}" text-anchor="end">0</text>
+      <text x="29" y="${full + 4}" text-anchor="end">100%</text><text x="29" y="${flat + 4}" text-anchor="end">0%</text>
+      ${placed.map(({ asset, points, x, start, width }) => {
+        const until = points.findLastIndex(({ stop }) => stop !== null) + 1, blocked = asset.insulated;
+        return html`${width + gap >= 44 && html`<text x="${fixed(Math.min(right - 18, start + width / 2))}" y="133" text-anchor="middle">${asset.tag}</text>`}
+          <path class="crawl ${blocked ? "is-blocked" : ""}" d="${points.at(-1).metres > points[0].metres ? line(points.slice(0, until), x) : `M${fixed(start)} ${fixed(y(points[0].z))}h${fixed(width)}`}"/>
+          ${asset.kind === "tank" && html`<path class="return" d="${line(points.slice(until - 1), x)}"/>`}`;
+      })}
+      ${back > 0.05 && html`<path class="marker" d="M${fixed(lastX)} 17V${ground}"/><text class="is-active" x="${fixed(Math.min(lastX, right - 62))}" y="13" text-anchor="middle">${formatNumber(last, 1)} ${unit}</text>`}
+      <text class="is-active" x="${right}" y="13" text-anchor="end">${formatNumber(plan.crawl, 1)} ${unit}</text>
+      ${dots.map(({ stop, x, y: at }) => {
+        const named = x - labelled >= 13;
+        if (named) labelled = x;
+        return html`<circle cx="${fixed(x)}" cy="${fixed(at)}" r="${dots.length > 24 ? 2 : 3.5}"/>${named && html`<text class="stop-label" x="${fixed(x - 4)}" y="${fixed(at - 5)}" text-anchor="end">${stop + 1}</text>`}`;
+      })}
+      <path class="battery" d="${battery}"/>
+      ${placed.filter(({ swap }) => swap).map(({ start }) => html`<path class="swap" d="M${fixed(start - gap / 2)} ${ground - 6}l6 6l-6 6l-6 -6z"/>`)}
+    </svg>
+    <p class="chart-key">${back > 0.05 && t("profile.sum", { last: formatNumber(last, 1), back: formatNumber(back, 1), crawl: formatNumber(plan.crawl, 1) })}</p>
+    <ul class="forecast-key profile-key">${back > 0.05 && html`<li><i class="is-return"></i>${t("profile.return")}</li>`}<li><i class="is-battery"></i>${t("profile.battery")}</li>${plan.swaps.length > 0 && html`<li><i class="is-swap"></i>${t("profile.swap")}</li>`}</ul>`;
+}
+
+/** On a long line the crew carries the crawler to the next stop instead of crawling, so a swap there can save time. */
+function swapEffect({ seconds, crawl, carried, energy }) {
+  const signed = (value, unit) => `\u2066${value < 0 ? "−" : "+"}${formatNumber(Math.abs(value), 1)}${unit}\u2069`;
+  return t("swap.effect", {
+    time: t(seconds < 0 ? "swap.saves" : "swap.adds", { time: formatDuration(Math.abs(seconds)) }), crawl: signed(crawl, ""), carried: signed(carried, ""), energy: signed(energy, " Wh"),
+  });
+}
+
+function routeMarkup(plan) {
+  const { waypoints, history } = state.mission, swaps = new Map(plan.swaps.map((swap) => [swap.before, swap]));
+  const buttons = html`<div class="button-row">
+    ${history.length > 0 && html`<button class="button" type="button" data-route="undo" data-key="route-undo">${t("mission.undo")}</button>`}
+    ${waypoints.length > 0 && html`<button class="button" type="button" data-route="clear" data-key="route-clear">${t("mission.clear")}</button>`}</div>`;
+  if (!plan.stops.length) return history.length ? buttons : html``;
+  return html`<h3>${t("mission.route")}</h3>
+    <ol class="queue waypoints" tabindex="0">${plan.stops.map(({ waypoint, asset, driven, arrival }, order) => {
+      const swap = swaps.get(order), blocker = crawlerBlocker(asset, waypoint.index), isTank = asset.kind === "tank";
+      return html`${swap && html`<li class="swap-row"><i></i><div><span>${swapText(plan, swap)}</span>
+          ${swap.split && html`<small>${swapEffect(swap.extra)}</small>`}</div></li>`}
+        <li class="${blocker ? "is-blocked" : ""}"><b class="stop-number">${order + 1}</b>
+        <div><span><b dir="ltr">${asset.tag}</b> ${pointName(asset, waypoint.index)}</span>
+          <small>${t(isTank ? "mission.stopTank" : "mission.stopPipe", {
+            height: formatNumber(waypoint.z, 1), driven: formatNumber(driven, 1), time: formatDuration(arrival),
+            bearing: isTank && formatNumber(compass(waypoint.azimuth)), chainage: !isTank && formatNumber(waypoint.chainage, 1),
+          })}</small>${blocker && html`<small class="is-loss">${t(`blocker.${blocker}`)}</small>`}</div>
+        <button class="icon-button" type="button" data-stop="${waypoints.indexOf(waypoint)}" data-key="stop-${order}" aria-label="${t("mission.remove", { n: order + 1 })}">${icon("trash")}</button></li>`;
+    })}</ol>${buttons}`;
+}
+
+const HOUR_LIMITS = () => ({
+  humidity: WEATHER_LIMITS.humidity, dew: WEATHER_LIMITS.spread, wet: state.crawler.limits.margin, wind: state.crawler.limits.wind,
+});
+const hourVerdict = (blocker) => (blocker ? t(`forecast.${blocker}`, { limit: HOUR_LIMITS()[blocker] }) : t("forecast.ok"));
+const clock = (hour) => `${String(hour).padStart(2, "0")}:00`;
+
+/** Seven days as two lanes each: inspection above, coating below. Nights and past hours are dimmed, and the first fit is outlined. */
+function weatherChart({ days, inspecting, inspection, coating, needed }) {
+  const [left, right, head, row, lane] = [80, 374, 20, 25, 8], x = (hour) => left + (hour * (right - left)) / 24;
+  const rtl = getLanguage() === "ar";
+  const runs = (hours, blockerIn) => hours.reduce((list, hour) => {
+    const at = Number(hour.time.slice(11, 13)), kind = blockerIn(hour), tone = hour.past ? "is-past" : at < WORK_HOURS[0] || at >= WORK_HOURS[1] ? "is-night" : "", last = list.at(-1);
+    if (last?.kind === kind && last.tone === tone && last.to === at) last.to += 1;
+    else list.push({ kind, tone, from: at, to: at + 1 });
+    return list;
+  }, []);
+  const laneMarkup = (hours, blockerIn, y, name) => runs(hours, blockerIn).map(({ kind, tone, from, to }) =>
+    html`<rect class="is-${kind ?? name} ${tone}" x="${x(from).toFixed(1)}" y="${y}" width="${(x(to) - x(from)).toFixed(1)}" height="${lane}"><title>${t(`forecast.${name}`)} • ${t("forecast.hours", { from: clock(from), to: clock(to), verdict: hourVerdict(kind) })}</title></rect>`);
+  const outline = (window, offset) => {
+    const day = window ? days.findIndex(({ date }) => date === window.from.slice(0, 10)) : -1, from = Number(window?.from.slice(11, 13));
+    return day >= 0 && html`<rect class="fit" x="${(x(from) - 1).toFixed(1)}" y="${head + day * row + offset - 1}" width="${(x(from + needed) - x(from) + 2).toFixed(1)}" height="${lane + 2}" rx="2"/>`;
+  };
+  return html`<svg class="chart strip" viewBox="0 0 380 ${head + days.length * row + 2}" role="img" aria-label="${t("forecast.label", { inspection: slotText(inspection), coating: slotText(coating) })}">
+    ${[6, 12, 18].map((hour) => html`<text x="${x(hour)}" y="13" text-anchor="middle">${clock(hour)}</text>`)}
+    ${days.map(({ date, hours }, day) => html`<text direction="${rtl ? "rtl" : "ltr"}" x="72" y="${head + day * row + 13}" text-anchor="${rtl ? "start" : "end"}">${formatDay(date, "numeric")}</text>
+      ${laneMarkup(hours, inspecting, head + day * row, "inspection")}${laneMarkup(hours, blockerOf, head + day * row + lane + 2, "coating")}`)}
+    <path class="grid" d="M${x(WORK_HOURS[0])} ${head - 2}V${head + days.length * row}M${x(WORK_HOURS[1])} ${head - 2}V${head + days.length * row}"/>
+    ${outline(inspection, 0)}${outline(coating, lane + 2)}</svg>`;
+}
+
+function renderForecast(weather) {
+  const { at, failed, loading } = state.forecast, { days, needed, seconds, loaded } = weather;
+  if (!loaded) {
     show($("forecast"), failed && !loading
-      ? html`<p class="notice is-error">${t("forecast.failed")}</p><button class="button" type="button" data-forecast="retry" data-key="forecast-retry">${icon("sync")}${t("forecast.retry")}</button>`
+      ? html`<p class="notice is-error">${t("forecast.failed")} ${t("ready.unknownWindow")}.</p><button class="button" type="button" data-forecast="retry" data-key="forecast-retry">${icon("sync")}${t("forecast.retry")}</button>`
       : html`<p class="hint">${t("forecast.loading")}</p>`);
     return;
   }
-  const limits = { humidity: { limit: WEATHER_LIMITS.humidity }, dew: { limit: WEATHER_LIMITS.spread } };
-  const verdict = (blocker) => t(`forecast.${blocker ?? "safe"}`, limits[blocker]);
-  const describe = ({ time, temperature, humidity, spread, blocker }) => (blocker === "missing" ? `${time.slice(11)} • ${verdict(blocker)}` : t("forecast.hour", {
-    time: time.slice(11), temperature: formatNumber(temperature, 1), humidity: formatNumber(humidity), spread: formatNumber(spread, 1), verdict: verdict(blocker),
-  }));
-  const longest = days.map(({ best }) => best).reduce((top, best) => (best && best.hours > (top?.hours ?? 0) ? best : top), null);
-  const needed = Math.ceil(plan.total / 3600), fitting = needed ? firstWindow(days, needed) : longest;
-  const duration = formatDuration(plan.total);
+  const kinds = new Set(days.flatMap(({ hours }) => hours.flatMap((hour) => [weather.inspecting(hour), blockerOf(hour)]))), fits = (window) => (needed ? slotText(window) : "—");
   show($("forecast"), html`
     ${failed && html`<p class="notice is-error">${t("forecast.saved")}</p>`}
-    <p class="action" style="--status:${fitting ? COLORS.healthy : COLORS.watch}"><b>${needed ? t("forecast.fits", { duration }) : t("forecast.longest")}</b>
-      ${fitting ? html`${formatDay(fitting.from.slice(0, 10))} ${windowHours(fitting)}` : longest ? t("forecast.tooLong", { duration }) : t("forecast.allBlocked")}</p>
-    <div class="forecast-head"><span></span><span class="forecast-axis" dir="ltr" aria-hidden="true">${[0, 6, 12, 18, 24].map((hour) => html`<i>${String(hour).padStart(2, "0")}</i>`)}</span><small>${t("forecast.column")}</small></div>
-    <ol class="forecast">${days.map(({ date, hours, best }) => html`<li>
-      <b>${formatDay(date, "numeric")}</b>
-      <span class="forecast-hours" dir="ltr" aria-hidden="true">${hours.map((hour) => html`<i class="is-${hour.blocker ?? "safe"} ${hour.past ? "is-past" : ""}" title="${describe(hour)}"></i>`)}</span>
-      <small>${best ? windowHours(best) : t("forecast.none")}</small></li>`)}</ol>
-    <ul class="forecast-key">${["safe", "humidity", "dew", "rain"].map((kind) => html`<li><i class="is-${kind}"></i>${t(`forecast.${kind}`, limits[kind])}</li>`)}</ul>
-    <p class="hint">${t("forecast.updated", { time: formatDateTime(at) })}</p>
-    <p class="hint">${t("forecast.note", { from: WORK_HOURS[0], to: WORK_HOURS[1] })}</p>`);
+    <dl class="facts tracks"><div><dt><i class="is-inspection"></i>${t("forecast.inspection")}</dt><dd>${fits(weather.inspection)}</dd></div>
+      <div><dt><i class="is-coating"></i>${t("forecast.coating")}</dt><dd>${fits(weather.coating)}${needed > 0 && html`<small>${t("forecast.same")}</small>`}</dd></div></dl>
+    ${weatherChart(weather)}
+    <ul class="forecast-key">${["rain", "wet", "wind", "humidity", "dew", "missing"].filter((kind) => kinds.has(kind)).map((kind) => html`<li><i class="is-${kind}"></i>${hourVerdict(kind)}</li>`)}</ul>
+    <p class="hint">${needed ? t("forecast.needed", { hours: needed, duration: formatDuration(seconds) }) : t("forecast.pick")}</p>
+    <p class="caution">${t("forecast.note", { from: WORK_HOURS[0], to: WORK_HOURS[1] })}</p>
+    ${!weather.hasWind && html`<p class="hint">${t("forecast.noWind")}</p>`}
+    <p class="hint">${t("forecast.updated", { time: formatDateTime(at) })}</p>`);
+}
+
+function renderCrew(empty) {
+  $("crew").hidden = empty;
+  if (empty) return;
+  const { language, text } = crewText(), { crewNotice } = state.mission;
+  for (const button of $("crew-language").children) button.setAttribute("aria-pressed", String(button.dataset.crew === language));
+  Object.assign($("crew-text"), { textContent: text, lang: language, dir: language === "ar" ? "rtl" : "ltr" });
+  $("crew-notice").textContent = crewNotice ? t(crewNotice.key) : "";
+  $("crew-notice").classList.toggle("is-error", Boolean(crewNotice?.error));
+}
+
+async function copyCrewBrief() {
+  let crewNotice = { key: "crew.copied" };
+  try {
+    await navigator.clipboard.writeText(crewText().text);
+  } catch {
+    $("crew-preview").open = true;
+    getSelection().selectAllChildren($("crew-text"));
+    crewNotice = { key: "gateway.copyFailed", error: true };
+  }
+  state.mission.crewNotice = crewNotice;
+  $("crew-notice").textContent = t(crewNotice.key);
+  $("crew-notice").classList.toggle("is-error", Boolean(crewNotice.error));
+}
+
+const crawlerPart = (name) => (name in ROBOT ? "robot" : "limits");
+
+function fillCrawlerForm() {
+  for (const input of $("crawler-form").querySelectorAll("input")) {
+    const { name } = input, scale = CRAWLER_UNITS[name] ?? 1, [min, max] = (ROBOT_RANGES[name] ?? LIMIT_RANGES[name]).map((value) => value * scale);
+    Object.assign(input, { min, max, value: Number((state.crawler[crawlerPart(name)][name] * scale).toFixed(3)) });
+  }
+}
+
+function changeCrawler(next) {
+  state.crawler = { robot: cleanRobot(next.robot), limits: cleanLimits(next.limits) };
+  savePreference(CRAWLER_KEY, JSON.stringify(state.crawler));
+  state.mission.applied = null;
+  routeChanged();
+}
+
+function renderCrawlerDetail(plan) {
+  const parts = decompose(plan, state.crawler.robot);
+  show($("crawler-detail"), html`
+    <h3>${t("crawler.energy")}</h3>
+    <dl class="facts"><div><dt>${t("crawler.usableWh")}</dt><dd>${measure(plan.budget, "Wh", 1)}</dd></div>
+      ${Object.entries(parts).map(([part, { seconds, energy }]) => html`<div><dt>${t(`crawler.part.${part}`)}</dt><dd>${formatDuration(seconds)} • ${measure(energy, "Wh", 1)}</dd></div>`)}
+      ${plan.packs.map(({ first, last, energy, share, overrun }, n) => html`<div><dt>${t("crawler.packUse", { n: n + 1, first: first + 1, last: last + 1 })}</dt><dd class="${overrun ? "is-loss" : ""}">${measure(energy, "Wh", 1)} • ${percentText(share)}</dd></div>`)}</dl>
+    <ul class="engineer-notes"><li>${t("crawler.noteEnergy")}</li><li>${t("crawler.noteWeather", { humidity: WEATHER_LIMITS.humidity, spread: WEATHER_LIMITS.spread })}</li><li>${t("crawler.noteStandards")}</li></ul>`);
 }
 
 /** Loads the forecast when the saved one is over an hour old. The last good one stays on the device for offline use. */
@@ -2051,7 +2324,7 @@ async function loadForecast() {
       if (saved) Object.assign(forecast, { hours: readForecast(saved.response), at: saved.at });
     } catch { /* unreadable: the network copy replaces it */ }
   }
-  if (Date.now() - forecast.at < FORECAST_FRESH_MS && forecastDays().length) return;
+  if (Date.now() - forecast.at < FORECAST_FRESH_MS && missionWeatherNow({ total: 0 }).loaded) return;
   forecast.loading = true;
   try {
     const response = await (await fetchOk(forecastUrl(region(HOME_REGION).coordinates))).json();
@@ -2065,15 +2338,19 @@ async function loadForecast() {
   if (shownTab() === "mission") renderMission();
 }
 
+const dayWindows = (days) => days.map(({ date, best }) => ({ date, from: best?.from ?? null, to: best?.to ?? null, hours: best?.hours ?? 0 }));
+
 function exportMission() {
-  const days = forecastDays();
+  const { plan, weather, readiness, aside } = missionNow(), { robot, limits } = state.crawler;
   const text = missionFile({
-    plan: route, readingOf: (assetId, index) => latestAssessment(assetId).points[index], site: regionName(HOME_REGION), createdAt: muscatNow(),
-    notice: `${t("mission.fileNotice")} ${t("cmms.review")}`,
-    weather: days.length ? {
+    plan, robot, readingOf: (assetId, index) => latestAssessment(assetId).points[index], site: regionName(HOME_REGION), createdAt: muscatNow(),
+    notice: `${t("mission.fileNotice")} ${t("cmms.review")}`, extras: missionExtras({ plan, weather, readiness, aside, robot }),
+    weather: weather.loaded ? {
       source: "Open-Meteo", fetched_at: new Date(state.forecast.at).toISOString(), timezone: "Asia/Muscat",
       limits: { humidity_below_percent: WEATHER_LIMITS.humidity, dew_point_margin_c: WEATHER_LIMITS.spread, rain_mm: 0 },
-      windows: days.map(({ date, best }) => ({ date, from: best?.from ?? null, to: best?.to ?? null, hours: best?.hours ?? 0 })),
+      windows: dayWindows(weather.coatingDays),
+      inspection_limits: { dry_grip_dew_margin_c: limits.margin, rain_mm: 0, wind_below_km_h: weather.hasWind ? limits.wind : null },
+      inspection_windows: dayWindows(weather.days),
     } : null,
   });
   saveFile(text, MIME.json, `rasd-mission-${today()}.json`);
@@ -2423,7 +2700,8 @@ function assess() {
   renderTimeline();
   renderInspector();
   renderAction();
-  // New readings, so the map is drawn again even when the open panel is the same.
+  // New readings, so the map is drawn again even when the open panel is the same. The route follows the new assets.
+  planRoute();
   drawnTab = undefined;
   renderPanel();
   const { length } = urgentSpots();
@@ -2729,13 +3007,23 @@ function bindEvents() {
     addWaypoint(asset.value, Number(point.value));
   });
   on("mission-form", "input", (event) => { if (event.target.name === "asset") renderMissionPoints(); });
-  // Plant order keeps the walk between assets short; the severity order would cross the plant back and forth.
-  on("mission-critical", "click", () => {
-    const urgent = urgentSpots();
-    addWaypoints(state.assets.flatMap((asset) => urgent.filter(({ assetId }) => assetId === asset.id).map(({ point }) => createWaypoint(asset, point))));
+  onData("mission-presets", "preset", (source) => addPreset(source));
+  onData("mission-verdict", "ready", setBlockedAside);
+  onData("mission-better", "better", (action) => (action === "undo" ? undoMission() : applyOrder(action)));
+  onData("mission-aside", "aside", (action, { dataset }) => (action === "add" ? addWaypoint : selectAsset)(dataset.asset, Number(dataset.point)));
+  onData("mission-route", "stop", (order) => changeMission({ waypoints: state.mission.waypoints.filter((_, index) => index !== Number(order)) }));
+  onData("mission-route", "route", (action) => (action === "undo" ? undoMission() : changeMission({ waypoints: [], aside: [] })));
+  onData("crew-language", "crew", (language) => { Object.assign(state.mission, { language, crewNotice: null }); renderCrew(false); });
+  on("crew-copy", "click", copyCrewBrief);
+  on("crawler-form", "submit", (event) => event.preventDefault());
+  fillCrawlerForm();
+  // An emptied or impossible value falls back to the reference one.
+  on("crawler-form", "input", ({ target: { name, valueAsNumber } }) => {
+    const part = crawlerPart(name);
+    changeCrawler({ ...state.crawler, [part]: { ...state.crawler[part], [name]: valueAsNumber / (CRAWLER_UNITS[name] ?? 1) } });
   });
-  onData("mission-route", "stop", (order) => changeWaypoints(state.mission.waypoints.filter((_, index) => index !== Number(order))));
-  onData("mission-route", "route", (action) => changeWaypoints(action === "undo" ? state.mission.waypoints.slice(0, -1) : []));
+  on("crawler-form", "change", fillCrawlerForm);
+  on("crawler-reset", "click", () => { changeCrawler({ robot: ROBOT, limits: LIMITS }); fillCrawlerForm(); });
   on("mission-export", "click", exportMission);
   onData("forecast", "forecast", () => { loadForecast(); renderMission(); });
 

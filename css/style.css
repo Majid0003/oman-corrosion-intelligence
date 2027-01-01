@@ -467,22 +467,61 @@ button.option:hover { background: var(--lift-strong); }
 #mission-summary, #mission-form { margin-top: 12px; }
 .waypoints { max-height: 270px; overflow: auto; }
 .stop-number { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--verdigris); color: #06201b; font-size: 12px; }
-.forecast { display: grid; gap: 5px; }
-.forecast li, .forecast-head { display: grid; grid-template-columns: 74px minmax(0, 1fr) 76px; align-items: center; gap: 8px; }
-.forecast li { font-size: 12px; }
-.forecast li b { font-weight: 600; }
-.forecast-head { margin: 12px 0 4px; }
-.forecast-head small { line-height: 1.3; }
-.forecast-hours { display: flex; gap: 1px; height: 22px; overflow: hidden; border-radius: 6px; }
-.forecast-hours i { flex: 1; }
-:is(.forecast-hours, .forecast-key) i { background: #33424c; }
-:is(.forecast-hours, .forecast-key) .is-safe { background: var(--healthy); }
-:is(.forecast-hours, .forecast-key) .is-humidity { background: #3b82c4; }
-:is(.forecast-hours, .forecast-key) .is-dew { background: var(--watch); }
-:is(.forecast-hours, .forecast-key) .is-rain { background: #8b5cf6; }
-.forecast-hours .is-past { opacity: .28; }
-.forecast-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
-.forecast-axis i { width: 0; font-style: normal; display: flex; justify-content: center; }
+.readiness > small { display: block; }
+.readiness ul { display: grid; gap: 7px; margin-top: 9px; font-size: 13px; line-height: 1.6; }
+.readiness li { position: relative; padding-inline-start: 16px; overflow-wrap: anywhere; }
+.readiness li::before { content: ""; position: absolute; inset-inline-start: 0; top: .55em; width: 7px; height: 7px; border-radius: 50%; background: var(--watch); }
+.readiness li.is-stop::before { background: var(--critical); }
+.readiness > .button { margin-top: 11px; }
+.readiness > .steel { margin-top: 11px; color: var(--muted); font-size: 12px; }
+.better { margin-top: 12px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--lift); }
+.better h4 { font-size: 14px; font-weight: 600; }
+.better .button { width: 100%; margin-top: 11px; }
+.compare { width: 100%; margin-top: 7px; border-collapse: collapse; font-size: 12.5px; }
+.compare :is(th, td) { padding: 5px 0 5px 6px; border-bottom: 1px solid var(--line); text-align: start; font-weight: 400; }
+[dir="ltr"] .compare :is(th, td) { padding: 5px 6px 5px 0; }
+.compare th, .compare thead { color: var(--muted); }
+.compare tbody tr:last-child > * { border-bottom: 0; }
+.compare td b { font-weight: 600; }
+.chart .grid { fill: none; stroke: var(--line); }
+.profile .ground { fill: none; stroke: rgba(190, 224, 232, .42); stroke-width: 1.5; }
+.profile :is(.crawl, .return, .battery, .marker) { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.profile .crawl { stroke: var(--verdigris); }
+.profile .crawl.is-blocked { stroke: var(--critical); }
+.profile .return { stroke: var(--muted); stroke-dasharray: 2 4; }
+.profile .battery { stroke: #8fb4d9; stroke-width: 1.5; }
+.profile .marker { stroke: rgba(238, 246, 247, .4); stroke-width: 1; stroke-dasharray: 2 3; }
+.profile circle { fill: var(--text); }
+.chart text.stop-label { fill: var(--text); font-size: 10.5px; font-weight: 600; }
+.swap { fill: var(--copper); }
+.profile-key .is-return { height: 0; border-top: 2px dotted var(--muted); border-radius: 0; background: none; }
+.profile-key .is-battery { height: 2px; background: #8fb4d9; }
+.profile-key .is-swap, .swap-row > i { width: 9px; height: 9px; transform: rotate(45deg); border-radius: 1px; background: var(--copper); }
+.mission-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mission-presets .button { width: 100%; min-width: 0; margin: 0; line-height: 1.35; }
+#mission-form > .button { grid-column: 1 / -1; }
+.swap-row > i { flex: none; margin-inline: 7px 8px; }
+.swap-row span { color: #f0b98f; }
+.waypoints .is-blocked .stop-number { background: var(--critical); color: #fff; }
+.waypoints small { overflow-wrap: anywhere; }
+.aside-list button { flex: none; min-height: 34px; padding: 0 10px; border-radius: 9px; background: var(--lift-strong); font-size: 12px; font-weight: 600; }
+.tracks i { display: inline-block; width: 9px; height: 9px; margin-inline-end: 7px; border-radius: 2px; }
+.tracks + .chart { margin-top: 8px; }
+.strip .is-past { opacity: .16; }
+.strip .is-night { opacity: .34; }
+.strip .fit { fill: none; stroke: var(--text); stroke-width: 1.5; }
+:is(.strip, .forecast-key, .tracks) .is-inspection { fill: var(--verdigris); background: var(--verdigris); }
+:is(.strip, .forecast-key, .tracks) .is-coating { fill: var(--copper); background: var(--copper); }
+:is(.strip, .forecast-key) .is-rain { fill: #7c5ad6; background: #7c5ad6; }
+:is(.strip, .forecast-key) :is(.is-wet, .is-dew) { fill: #7d6426; background: #7d6426; }
+:is(.strip, .forecast-key) .is-wind { fill: #66767f; background: #66767f; }
+:is(.strip, .forecast-key) .is-humidity { fill: #2f5d7c; background: #2f5d7c; }
+:is(.strip, .forecast-key) .is-missing { fill: #26333c; background: #26333c; }
+.crew-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
+.panel .crew-head h3 { margin: 0; }
+#crew .decision-actions { margin-top: 10px; }
+#crew .decision-actions .button { grid-column: 1 / -1; }
+#crew-notice:empty, #mission-notice:empty { display: none; }
 .forecast-key { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 9px; font-size: 11.5px; }
 .forecast-key li { display: flex; align-items: center; gap: 6px; }
 .forecast-key i { width: 10px; height: 10px; border-radius: 3px; }
