@@ -198,19 +198,64 @@
       </section>
 
       <section class="panel-body" data-panel="mission" hidden>
-        <p class="hint" data-i18n="mission.hint"></p>
-        <div id="mission-summary" aria-live="polite"></div>
+        <div id="mission-verdict" aria-live="polite"></div>
+        <div id="mission-summary"></div>
+        <div id="mission-better" aria-live="polite"></div>
+        <div id="mission-profile"></div>
+        <h3 data-i18n="mission.presets"></h3>
+        <div class="mission-presets" id="mission-presets">
+          <button class="button" id="mission-critical" type="button" data-preset="urgent"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span></span></button>
+          <button class="button" id="mission-unmeasured" type="button" data-preset="unmeasured"><svg class="icon" aria-hidden="true"><use href="#i-field"/></svg><span></span></button>
+        </div>
+        <p class="notice" id="mission-notice" role="status"></p>
+        <div id="mission-aside"></div>
+        <div id="mission-route"></div>
         <form class="fields" id="mission-form">
           <label class="field"><span data-i18n="field.asset"></span><select name="asset"></select></label>
           <label class="field"><span data-i18n="mission.point"></span><select name="point"></select></label>
           <button class="button" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span data-i18n="mission.add"></span></button>
-          <button class="button" id="mission-critical" type="button"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span data-i18n="mission.addCritical"></span></button>
         </form>
-        <p class="notice" id="mission-notice" role="status"></p>
-        <div id="mission-route"></div>
-        <button class="button button-primary" id="mission-export" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="mission.export"></span></button>
+        <p class="hint" data-i18n="mission.hint"></p>
         <h3 data-i18n="forecast.title"></h3>
         <div id="forecast"></div>
+        <div id="crew" hidden>
+          <div class="crew-head"><h3 data-i18n="crew.panel"></h3>
+            <div class="segmented" id="crew-language" role="group" data-i18n-label="crew.language">
+              <button type="button" data-crew="ar" lang="ar">العربية</button>
+              <button type="button" data-crew="en" lang="en">English</button>
+            </div></div>
+          <div class="decision-actions">
+            <button class="button button-primary" id="crew-copy" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="crew.copy"></span></button>
+            <button class="button" id="mission-export" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="mission.export"></span></button>
+          </div>
+          <p class="notice" id="crew-notice" role="status"></p>
+          <details id="crew-preview"><summary><span data-i18n="crew.preview"></span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></summary><pre class="brief" id="crew-text"></pre></details>
+        </div>
+        <details class="engineer" id="crawler">
+          <summary><span><b data-i18n="crawler.title"></b><small data-i18n="crawler.about"></small></span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+          <form id="crawler-form" novalidate>
+            <h3 data-i18n="crawler.robot"></h3>
+            <div class="fields">
+              <label class="field"><span data-i18n="crawler.speed"></span><input name="speed" type="number" inputmode="decimal" step="0.01" dir="ltr"></label>
+              <label class="field"><span data-i18n="crawler.dwell"></span><input name="dwell" type="number" inputmode="decimal" step="5" dir="ltr"></label>
+              <label class="field"><span data-i18n="crawler.power"></span><input name="power" type="number" inputmode="decimal" step="5" dir="ltr"></label>
+              <label class="field"><span data-i18n="crawler.pack"></span><input name="pack" type="number" inputmode="decimal" step="1" dir="ltr"></label>
+              <label class="field"><span data-i18n="crawler.usable"></span><input name="usable" type="number" inputmode="decimal" step="5" dir="ltr"></label>
+              <label class="field"><span data-i18n="crawler.mounting"></span><input name="mounting" type="number" inputmode="decimal" step="1" dir="ltr"></label>
+              <label class="field"><span data-i18n="crawler.carrying"></span><input name="carrying" type="number" inputmode="decimal" step="0.1" dir="ltr"></label>
+            </div>
+            <h3 data-i18n="crawler.limits"></h3>
+            <div class="fields">
+              <label class="field"><span data-i18n="crawler.buffer"></span><input name="buffer" type="number" inputmode="decimal" step="5" dir="ltr"></label>
+              <label class="field"><span data-i18n="crawler.hot"></span><input name="hot" type="number" inputmode="decimal" step="5" dir="ltr"></label>
+              <label class="field"><span data-i18n="crawler.ambient"></span><input name="ambient" type="number" inputmode="decimal" step="1" dir="ltr"></label>
+              <label class="field"><span data-i18n="crawler.margin"></span><input name="margin" type="number" inputmode="decimal" step="0.5" dir="ltr"></label>
+              <label class="field"><span data-i18n="crawler.wind"></span><input name="wind" type="number" inputmode="decimal" step="5" dir="ltr"></label>
+            </div>
+            <button class="button" id="crawler-reset" type="button" data-i18n="engineer.reset"></button>
+          </form>
+          <div id="crawler-detail"></div>
+        </details>
       </section>
 
       <section class="panel-body" data-panel="data" hidden>

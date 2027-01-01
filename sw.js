@@ -1,6 +1,6 @@
 // Offline support: the whole interface is served from the device first, and the network only refreshes it.
 // VERSION is a hash of the SHELL files. After changing any of them, run the tests: they print the new value.
-const VERSION = "e418c41fc9ad";
+const VERSION = "68d365a36a0c";
 
 const SHELL_CACHE = `rasd-shell-${VERSION}`;
 const DATA_CACHE = "rasd-data";
@@ -9,7 +9,7 @@ const MAX_TILES = 600;
 
 const SHELL = [
   "index.html", "manifest.json", "css/style.css",
-  "js/app.js", "js/branding.js", "js/cloud.js", "js/cmms.js", "js/decision.js", "js/dispatch.js", "js/engineering.js", "js/evidence.js", "js/field.js", "js/forecast.js", "js/i18n.js", "js/mission.js", "js/offline.js", "js/passport.js", "js/planner.js", "js/plant.js", "js/scenario.js", "js/search.js", "js/telemetry.js", "js/twin3d.js", "js/vision.js",
+  "js/app.js", "js/branding.js", "js/cloud.js", "js/cmms.js", "js/decision.js", "js/dispatch.js", "js/engineering.js", "js/evidence.js", "js/field.js", "js/forecast.js", "js/i18n.js", "js/mission-engine.js", "js/mission.js", "js/offline.js", "js/passport.js", "js/planner.js", "js/plant.js", "js/scenario.js", "js/search.js", "js/telemetry.js", "js/twin3d.js", "js/vision.js",
   "icons/icon.svg", "icons/icon-maskable.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",
 ];
 const DATA = ["data/latest_status.json", "data/regional_insights.json", "data/oman_corrosion_archive.csv"];
