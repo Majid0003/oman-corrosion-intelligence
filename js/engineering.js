@@ -1,7 +1,9 @@
 // Pure calculations: no DOM, no network. Thickness in mm, lengths in m, stress in MPa, time in years.
 
 const YEAR_MS = 365.2425 * 24 * 60 * 60 * 1000;
-export const OMR_TO_USD = 2.6008;
+/** US dollars for one Omani rial: the fixed peg, defined once. */
+export const OMR_PER_USD = 2.6008;
+export const OMR_TO_USD = OMR_PER_USD;
 export const COLORS = { healthy: "#10b981", watch: "#f59e0b", critical: "#ef4444" };
 
 const SEVERITY = { healthy: 0, watch: 1, critical: 2 };
@@ -10,7 +12,8 @@ const TANK_MAX_INTERVAL = 15;
 const PIPE_MAX_INTERVAL = { 1: 5, 2: 10, 3: 10 };
 const ALERT_MARGIN_MM = { tank: 1, pipe: 0.8 };
 
-// Assumptions of the financial screening model, shown to the user next to the results.
+// Assumptions of the first financial screening model. It has no screen any more: decisions come from scenario.js and
+// decision.js, and only earlier callers and tests use it.
 export const RISK_ASSUMPTIONS = { rateSpread: 0.4, cuiRateFactor: 2 };
 
 function yearsBetween(start, end) {

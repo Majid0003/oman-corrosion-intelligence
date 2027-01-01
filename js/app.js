@@ -4,10 +4,12 @@ import {
   WEBHOOK_URL, authProblem, connectCloud, createDeviceKey, followTelemetry, forgetAccount, listDeviceKeys, revokeDeviceKey, savedAccount, syncReadings,
 } from "./cloud.js";
 import { MIME, createWorkOrder, readCodes, serializeOrders } from "./cmms.js";
+import {
+  applyBasis, envelope, executionPlan, executiveBrief, favourableMonths, moneyText, rangeText, seasonalStress, sensitivity, trustOf, verdict,
+} from "./decision.js";
 import { whatsAppLink } from "./dispatch.js";
 import {
-  COLORS, CsvError, MAX_CSV_CHARS, OMR_TO_USD, RISK_ASSUMPTIONS, assessAsset, bySeverity, countByStatus, financialRisk,
-  readInspections, remainingLife, saltAcceleration, summarizeArchive, thermalField,
+  COLORS, CsvError, MAX_CSV_CHARS, OMR_PER_USD, assessAsset, bySeverity, countByStatus, readInspections, remainingLife, saltAcceleration, summarizeArchive, thermalField,
 } from "./engineering.js";
 import { createEvidenceStore, latestPhotos, photosAt } from "./evidence.js";
 import {
@@ -20,10 +22,10 @@ import {
   pointName, recommendation, seaName, setLanguage, standard, t,
 } from "./i18n.js";
 import { MAX_WAYPOINTS, ROBOT, compass, createWaypoint, missionFile, planMission } from "./mission.js";
-import { COATINGS, COST_RATES, filmThickness, planMaintenance, seasonalProfile } from "./planner.js";
+import { COATINGS, COATING_LIFE_YEARS, COST_RATES, filmThickness, planMaintenance, seasonalProfile } from "./planner.js";
 import { startServiceWorker, watchConnection, watchInstall } from "./offline.js";
 import { issuePassport, passportFile, passportInLink, qrSegments, verifyLink, verifyPassport } from "./passport.js";
-import { COATING_LIFE_YEARS, SCENARIOS, SCENARIO_DEFAULTS, WASH_PROGRAMMES, simulate, singleCoatLife } from "./scenario.js";
+import { SCENARIOS, SCENARIO_DEFAULTS, SCENARIO_LIMITS, WASH_PROGRAMMES, contractRates, simulate, singleCoatLife } from "./scenario.js";
 import { PRIORITIES, TOOLS, rankEntries } from "./search.js";
 import { keepPackets, packetFromRow, packetLife, receiveSimulated, recentPackets, simulatePacket } from "./telemetry.js";
 import { HEAT_GRADIENT, createTwin, wallLossColor } from "./twin3d.js";
@@ -31,7 +33,7 @@ import { ANALYSIS_SIZE, SAMPLES, gradeSurface, sampleSurface } from "./vision.js
 
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
 const STATUSES = ["critical", "watch", "healthy"];
-const TABS = { assets: "assets.title", field: "field.title", climate: "climate.title", finance: "finance.title", scenario: "scenario.title", mission: "mission.title", data: "data.title" };
+const TABS = { assets: "assets.title", field: "field.title", climate: "climate.title", scenario: "scenario.title", mission: "mission.title", data: "data.title" };
 const ARCHIVE_METRICS = { chloride: "mg/m²·day", humidity: "%", wetness: "h/day" };
 const METALS = [
   ["carbon_steel", "estimated_iso_9223_category"],
@@ -79,6 +81,8 @@ const state = {
   // Graded photos of this account, oldest first. `at` is the spot that `notice` is about and `shown` a photo picked from the gallery.
   photos: [], vision: { busy: false, notice: null, at: null, shown: null, mask: true, sample: 0 },
   scenario: { ...SCENARIO_DEFAULTS, scope: "all" },
+  // `mode` is the 12-month plan or the life cycle, and `course` the wall picked in a single-asset view, or null for the governing one.
+  decision: { mode: "plan", course: null, notice: null },
   // `verdict` is null for a passport issued here and the result of the check for one opened from a link.
   passport: { passport: null, verdict: null, checking: false, notice: null },
   mission: { waypoints: [], full: false }, forecast: { hours: null, at: null, failed: false, loading: false },
@@ -89,8 +93,8 @@ const state = {
   account: null, sync: null, auth: { mode: "signIn", busy: false, notice: null },
 };
 let assessments = [];
-/** Result of the what-if simulator, and the robot route, as last drawn. */
-let simulation = null, route = null;
+/** The decision on screen (see `decide`), its life-cycle result, and the robot route, as last drawn. */
+let decision = null, simulation = null, route = null;
 /** The open panel the map was last drawn for. */
 let drawnTab = null;
 /** The passport printed in the executive report, valid while `assessments` is still the same list. */
@@ -335,9 +339,10 @@ function renderAction() {
   if (critical.length) show($("action-text"), html`<b>${t("action.critical", { count: critical.length })}</b><span>${t("action.worst", { tag: critical[0].asset.tag })}</span>`);
 }
 
-function simulateSavings() {
+function openDecision() {
+  state.decision.mode = "plan";
   openTab("scenario");
-  changeScenario({ scenario: "coat", scope: "all" });
+  changeScenario({ scope: "all" });
   $("panel").focus({ preventScroll: true });
 }
 
@@ -1074,84 +1079,12 @@ function renderClimate() {
     <p class="hint">${t("climate.disclaimer")}</p>`);
 }
 
-// ---------------------------------------------------------------- Finance
-
-const financeInput = (name) => $("finance-form").elements[name];
-function financeNumber(name) {
-  const input = financeInput(name);
-  const value = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : 0;
-  return Math.min(Number(input.max), Math.max(Number(input.min), value));
-}
-
-function financeModel() {
-  const scoped = financeInput("scope").value === "selected" && state.selected ? [assessmentOf(state.selected.id)] : assessments;
-  const home = climateAt(HOME_REGION), site = climateAt(financeInput("region").value);
-  return financialRisk(scoped, {
-    horizon: financeNumber("horizon"),
-    repairShare: financeNumber("repairShare") / 100,
-    effectiveness: financeNumber("effectiveness") / 100,
-    downtimeDays: financeNumber("downtimeDays"),
-    downtimeCost: financeNumber("downtimeCost"),
-    programCost: financeNumber("programCost"),
-    rateShift: home && site ? (site.carbon_steel_um_per_year - home.carbon_steel_um_per_year) / 1000 : 0,
-  });
-}
+// ---------------------------------------------------------------- Money
 
 const omr = (value) => (getLanguage() === "ar"
   ? html`<bdi>${html`<bdi dir="ltr">${formatNumber(value)}</bdi>`} <small>ر.ع.</small></bdi>`
   : html`<bdi dir="ltr"><small>OMR</small> ${formatNumber(value)}</bdi>`);
-const usd = (value) => html`<bdi dir="ltr">${value < 0 ? "−" : ""}$${formatNumber(Math.abs(value) * OMR_TO_USD)}</bdi>`;
-
-function lossCurve({ curve, untreated, treated }) {
-  const horizon = curve.length - 1;
-  const top = Math.max(...curve.map((step) => Math.max(step.untreated, step.treated)), 1);
-  const x = (year) => 44 + (year / horizon) * 316;
-  const y = (value) => 132 - (value / top) * 112;
-  const path = (key) => curve.map((step) => `${x(step.year).toFixed(1)},${y(step[key]).toFixed(1)}`).join(" ");
-  const millions = (value) => `${formatNumber(value / 1e6, 1)}M`;
-  const years = horizon <= 10 ? 2 : 5;
-  return html`
-    <div class="curve-key"><span style="--curve:${COLORS.critical}">${t("finance.lineUntreated")}</span><span style="--curve:#64dcc4">${t("finance.lineTreated")}</span></div>
-    <svg class="chart" viewBox="0 0 380 160" role="img" aria-label="${t("finance.curveLabel", { years: horizon, untreated: formatNumber(untreated), treated: formatNumber(treated) })}">
-      ${[0, 0.5, 1].map((share) => html`<line x1="44" x2="360" y1="${y(top * share)}" y2="${y(top * share)}" stroke="#ffffff1c"/><text x="38" y="${y(top * share) + 4}" text-anchor="end">${millions(top * share)}</text>`)}
-      <polygon points="${path("untreated")} ${path("treated").split(" ").reverse().join(" ")}" fill="${COLORS.critical}" opacity=".13"/>
-      <polyline points="${path("untreated")}" fill="none" stroke="${COLORS.critical}" stroke-width="2.5" stroke-linejoin="round"/>
-      <polyline points="${path("treated")}" fill="none" stroke="#64dcc4" stroke-width="2.5" stroke-linejoin="round"/>
-      ${curve.filter((step) => step.year % years === 0 || horizon === step.year).filter((step) => step.year === horizon || horizon - step.year >= years / 2).map((step) => html`<text x="${x(step.year).toFixed(1)}" y="152" text-anchor="middle">${step.year}</text>`)}
-    </svg>`;
-}
-
-function renderFinanceForm() {
-  const scope = financeInput("scope"), site = financeInput("region");
-  const chosen = { scope: scope.value || "all", region: site.value || HOME_REGION };
-  show(scope, html`<option value="all">${t("finance.scopeAll")}</option>${state.selected && html`<option value="selected">${t("finance.scopeSelected", { tag: assessmentOf(state.selected.id).asset.tag })}</option>`}`);
-  show(site, html`${REGIONS.map(({ id, short }) => html`<option value="${id}">${localized(short)}</option>`)}`);
-  scope.value = chosen.scope === "selected" && !state.selected ? "all" : chosen.scope;
-  site.value = chosen.region;
-  site.disabled = !state.status;
-}
-
-function renderFinance() {
-  for (const input of $("finance-form").querySelectorAll("[data-unit]")) {
-    const unit = input.dataset.unit;
-    input.previousElementSibling.textContent = unit === "percent" ? `${input.value}%` : `${input.value} ${t(`unit.${unit}`)}`;
-  }
-  const model = financeModel();
-  const result = (key, value, tone) => html`<div class="result ${tone}"><span>${t(key)}</span><strong>${omr(value)}</strong><small>${usd(value)}</small></div>`;
-  show($("finance-results"), html`
-    ${result("finance.untreated", model.untreated, "is-critical")}
-    ${result("finance.treated", model.treated, "")}
-    ${result("finance.net", model.net, model.net >= 0 ? "is-healthy" : "is-critical")}
-    <div class="result"><span>${t("finance.roi")}</span><strong><bdi dir="ltr">${model.roi === null ? "—" : `${formatNumber(model.roi * 100)}%`}</bdi></strong>
-      <small>${t("finance.payback")}: ${model.paybackYear ?? t("finance.paybackNone")}</small></div>`);
-  show($("finance-detail"), html`
-    <h3>${t("finance.curve")}</h3>${lossCurve(model)}
-    <h3>${t("finance.drivers")}</h3>
-    <ol class="drivers">${model.drivers.slice(0, 5).map(({ asset, status, probability, loss }) => html`
-      <li><button type="button" data-asset="${asset.id}" data-key="driver-${asset.id}"><b dir="ltr">${asset.tag}</b><span>${localized(asset.name)}<small>${t("finance.probability", { value: formatNumber(probability * 100) })}</small></span><strong>${omr(loss)}</strong>
-        <i style="width:${((100 * loss) / (model.drivers[0].loss || 1)).toFixed(0)}%;background:${COLORS[status]}"></i></button></li>`)}</ol>
-    <p class="hint">${t("finance.note", { spread: RISK_ASSUMPTIONS.rateSpread, cui: RISK_ASSUMPTIONS.cuiRateFactor, rate: OMR_TO_USD })}</p>`);
-}
+const usd = (value) => html`<bdi dir="ltr">${value < 0 ? "−" : ""}$${formatNumber(Math.abs(value) * OMR_PER_USD)}</bdi>`;
 
 // ---------------------------------------------------------------- Data and report
 
@@ -1343,6 +1276,8 @@ function photosChanged() {
     { ...photo, color: GRADE_COLORS[photo.grade], title: t("vision.open", photoLabels(photo)) })));
   renderInspector();
   if (shownTab() === "field") renderFieldVision();
+  // A rust grade can make a wall due for coating.
+  if (shownTab() === "scenario") { renderScenario(); drawTwin(); }
 }
 
 async function loadPhotos() {
@@ -1494,6 +1429,7 @@ function planFor(asset, point, regionId) {
   return planMaintenance({
     asset, point, today: today(), profile: state.archive && seasonalProfile(state.archive, regionId),
     category: climateAt(regionId)?.estimated_iso_9223_category ?? null, grade: latestPhoto(asset.id, point.index)?.grade ?? null,
+    rates: contractRates(state.scenario), patchBelow: COATING_LIFE_YEARS * state.scenario.coatingFactor,
   });
 }
 
@@ -1630,11 +1566,16 @@ async function copyOrder() {
   renderOrder();
 }
 
-// ---------------------------------------------------------------- What-if simulator
+// ---------------------------------------------------------------- Decision & Risk
 
-const beforeAfter = (now, later) => (later ? html`<bdi dir="ltr">${now} → ${later}</bdi>` : now);
+/** The report never carries the stress test or a severity tried on screen, only the contract rates. */
+const REPORT_BASIS = { basis: "long", severity: 1 };
+const WAVE_COLORS = { urgent: COLORS.critical, window: COLORS.watch, wash: "#4f9fc4", monitor: COLORS.healthy };
+const ltrText = (text) => html`<bdi dir="ltr">${text}</bdi>`;
+const percentText = (share) => ltrText(share === null ? "—" : `${formatNumber(share * 100)}%`);
 const signed = (value, format) => html`<span class="${value < 0 ? "is-loss" : "is-gain"}">${format(value)}</span>`;
-const percentText = (share) => html`<bdi dir="ltr">${share === null ? "—" : `${formatNumber(share * 100)}%`}</bdi>`;
+const factRow = (label, value, note) => html`<div><dt>${label}</dt><dd>${value}${note && html`<small>${note}</small>`}</dd></div>`;
+const uniqueTags = (items) => [...new Set(items.map(({ asset }) => asset.tag))].join(", ");
 
 function scenarioName(id) {
   const { deferral, wash } = state.scenario;
@@ -1642,117 +1583,358 @@ function scenarioName(id) {
   return id === "wash" ? `${t("scenario.wash")} ${wash}%` : t(`scenario.${id}`);
 }
 
-function runSimulation() {
-  const { scope, ...options } = state.scenario;
-  const climate = climateAt(HOME_REGION);
-  simulation = simulate((scope === "all" ? state.assets.map(({ id }) => id) : [scope]).map(latestAssessment), options, {
+const homeProfile = () => state.archive && seasonalProfile(state.archive, HOME_REGION);
+
+/** Everything the panel, the brief and the report say about one scope, from a single run of the engine. */
+function decide(scope, override = {}) {
+  const options = { ...state.scenario, ...override }, climate = climateAt(HOME_REGION);
+  const measured = (scope === "all" ? state.assets.map(({ id }) => id) : [scope]).map(latestAssessment);
+  const site = {
     today: today(), category: climate?.estimated_iso_9223_category ?? null, saltMultiplier: climate ? saltAcceleration(climate) : null,
+    favourable: favourableMonths(homeProfile()), alsoDue: (id, index) => (latestPhoto(id, index)?.grade ?? 0) >= 3,
+  };
+  const result = simulate(measured, options, site);
+  const plan = executionPlan({
+    assessments: measured.map((assessment) => applyBasis(assessment, options)), simulation: result, planOf: (asset, point) => planFor(asset, point, HOME_REGION),
   });
+  return {
+    measured, options, site, simulation: result, plan, stress: seasonalStress(measured, site.today), date: today(), home: regionName(HOME_REGION),
+    trust: trustOf({ plan, options, archive: Boolean(homeProfile()) }),
+  };
 }
 
-/** Thickness of one wall from today to the horizon, without action and in the scenario. */
-function wallChart(before, after, { minimum }, horizon) {
-  const walls = [...before, ...after].map(([, wall]) => wall);
-  const low = Math.min(minimum, ...walls), high = Math.max(...walls), margin = (high - low) * 0.12 || 1;
-  const x = (time) => 40 + (time / horizon) * 322;
-  const y = (wall) => 14 + ((high + margin - wall) / (high - low + 2 * margin)) * 118;
-  const line = (path) => path.map(([time, wall]) => `${x(time).toFixed(1)},${y(wall).toFixed(1)}`).join(" ");
-  const step = horizon <= 12 ? 2 : horizon <= 24 ? 4 : 6;
-  return html`
-    <div class="curve-key"><span style="--curve:#94a9b3">${t("scenario.none")}</span><span style="--curve:#64dcc4">${scenarioName(state.scenario.scenario)}</span></div>
-    <svg class="chart" viewBox="0 0 380 160" role="img" aria-label="${t("scenario.curveLabel", { years: horizon, wall: formatNumber(before[0][1], 1), minimum: formatNumber(minimum, 1) })}">
-      <text x="34" y="${(y(high) + 4).toFixed(1)}" text-anchor="end">${formatNumber(high, 1)}</text>
-      <line x1="40" x2="362" y1="${y(minimum).toFixed(1)}" y2="${y(minimum).toFixed(1)}" stroke="${COLORS.critical}" stroke-dasharray="5 4"/>
-      <text x="34" y="${(y(minimum) + 4).toFixed(1)}" text-anchor="end" fill="${COLORS.critical}">${formatNumber(minimum, 1)}</text>
-      <polyline points="${line(before)}" fill="none" stroke="#94a9b3" stroke-width="2" stroke-linejoin="round"/>
-      <polyline points="${line(after)}" fill="none" stroke="#64dcc4" stroke-width="2.5" stroke-linejoin="round"/>
-      ${Array.from({ length: Math.floor(horizon / step) + 1 }, (_, i) => html`<text x="${x(i * step).toFixed(1)}" y="152" text-anchor="middle">${i * step}</text>`)}
+const briefText = () => executiveBrief({ ...decision, site: decision.home }, windowText);
+
+/** The wall the single-asset view is about, or the shortest-lived one of the plant. */
+function decisionFocus() {
+  const { scope } = state.scenario;
+  if (scope === "all") return { entry: null, asset: simulation.focus.asset, index: simulation.focus.point.index };
+  const [entry] = decision.plan.entries, index = state.decision.course ?? entry.governing.index;
+  return { entry, asset: entry.asset, index: entry.points[index] ? index : entry.governing.index };
+}
+
+/** Keeps a tag such as P-02 on one line. */
+const unbroken = (text) => text.replace(/([A-Z])-(\d)/g, "$1\u2060-\u2060$2");
+
+function verdictMarkup() {
+  const { plan, trust } = decision, { tone, title, why } = verdict(decision, windowText);
+  return html`<div class="decision-card" style="--status:${COLORS[tone]}">
+    <h3>${unbroken(title)}</h3><p>${why}</p>
+    <dl>
+      <div><dt>${t("decision.cost")}</dt><dd>${plan.cost.total ? rangeText(plan.cost) : moneyText(0)}</dd></div>
+      <div class="${plan.exposure > 0 ? "is-critical" : ""}"><dt>${t("decision.exposure")}</dt><dd>${plan.exposure > 0 ? moneyText(plan.exposure) : t("decision.exposureNone")}</dd></div>
+    </dl>
+    <p class="trust is-${trust.level}"><i></i><i></i><i></i><span><b>${t("decision.trust")}: ${t(`trust.${trust.level}`)}</b> ${t("trust.measured", trust)}</span></p>
+  </div>`;
+}
+
+/** Proportional strip of the waves. It shows at a glance that one critical tank is not the whole terminal. */
+const waveRibbon = (waves) => html`<div class="ribbon" role="group" aria-label="${t("decision.waves")}">${waves.filter(({ entries }) => entries.length).map(({ id, entries }) => html`
+  <button type="button" data-wave="${id}" data-key="ribbon-${id}" style="--status:${WAVE_COLORS[id]};flex-grow:${entries.length}"><b>${entries.length}</b><span>${t(`wave.${id}`)}</span></button>`)}</div>`;
+
+function waveReason({ asset, governing, wave, window }) {
+  const where = pointName(asset, governing.index);
+  if (governing.reading.cui) return html`${where} • ${ltrText("CUI")}`;
+  return html`${where} • ${lifeText(governing.rul)}${wave === "window" && window && html` • ${windowText(window)}`}`;
+}
+
+const waveCards = ({ waves }) => waves.filter(({ entries }) => entries.length).map(({ id, entries, cost }) => html`
+  <details class="wave" id="wave-${id}" data-key="wave-${id}" style="--status:${WAVE_COLORS[id]}" ${id === "urgent" && "open"}>
+    <summary><span><b>${t(`wave.${id}`)}</b><small>${t(`wave.${id}.about`)}</small></span><em>${cost.total ? moneyText(cost.total) : formatNumber(entries.length)}</em>${icon("chevron")}</summary>
+    <ul>${entries.map((entry) => html`<li><button type="button" data-asset="${entry.asset.id}" data-key="wave-${entry.asset.id}">
+      <b dir="ltr">${entry.asset.tag}</b><span>${waveReason(entry)}</span><strong>${entry.cost.total ? moneyText(entry.cost.total) : ""}</strong></button></li>`)}</ul>
+  </details>`);
+
+/** Courses of one asset from the top down for a tank, as they stand. */
+function courseLadder({ asset, points, jobs }, chosen) {
+  const list = asset.kind === "tank" ? [...points].reverse() : points;
+  return html`<h3>${t(asset.kind === "tank" ? "inspector.courses" : "inspector.cmls")}</h3>
+    <ul class="ladder">${list.map((point) => html`<li><button type="button" data-course="${point.index}" data-key="course-${point.index}" aria-pressed="${String(point.index === chosen)}" style="--status:${COLORS[point.status]}">
+      <b>${pointName(asset, point.index)}</b>
+      <i><i style="width:${Math.max(3, Math.min(100, (100 * (point.reading.thickness - point.minimum)) / (point.nominal - point.minimum) || 0)).toFixed(0)}%"></i></i>
+      <span>${point.reading.cui && html`<em class="cui-flag">CUI</em> `}<bdi>${lifeText(point.rul)}</bdi></span>
+      <small>${jobs.some((job) => job.point.index === point.index) ? t("decision.due") : ""}</small></button></li>`)}</ul>`;
+}
+
+function noticesMarkup({ entry }) {
+  const { stress, plan } = decision, { basis } = state.scenario, notices = [], quiet = [];
+  if (basis === "fast") notices.push(html`<p>${t("decision.stressOn")}</p><button type="button" data-decide="stress-off" data-key="stress-off">${t("decision.stressStop")}</button>`);
+  else if (stress.length) {
+    const [worst] = stress;
+    notices.push(html`<p><b>${t("decision.stressTitle")}</b> ${entry
+      ? t("decision.stressAsset", { point: pointName(worst.asset, worst.point.index), fast: lifeText(worst.fast), long: lifeText(worst.long) })
+      : unbroken(t("decision.stress", { tags: `\u2066${uniqueTags(stress)}\u2069` }))}</p><button type="button" data-decide="stress" data-key="stress">${t("decision.stressTry")}</button>`);
+  }
+  if (entry?.jobs.some((job) => job.plan.steelRepair)) notices.push(html`<p>${t("decision.plate")}</p>`);
+  if (entry?.asset.insulated) quiet.push(html`<p>${t("decision.insulated")}</p>`);
+  if (!entry && plan.waves.find(({ id }) => id === "wash").entries.length && simulation.washSkipped.length) {
+    quiet.push(html`<p>${unbroken(t("scenario.washSkipped", { tags: `\u2066${simulation.washSkipped.join(", ")}\u2069` }))}</p>`);
+  }
+  return [...notices.map((notice) => html`<div class="note">${notice}</div>`), ...quiet.map((notice) => html`<div class="note is-quiet">${notice}</div>`)];
+}
+
+/** Twelve months of the home port: lower bars are calmer. Marks show when each group of assets is due. */
+function coastalStrip(profile, { entries }) {
+  const start = today().slice(0, 7), first = Number(start.slice(5)) - 1, calm = favourableMonths(profile);
+  const indexOf = (month) => (Number(month.slice(0, 4)) - Number(start.slice(0, 4))) * 12 + Number(month.slice(5)) - 1 - first;
+  const x = (index) => 10 + index * 30, groups = new Map();
+  for (const { wave, window } of entries) {
+    if (wave !== "urgent" && !window) continue;
+    const from = wave === "urgent" ? 0 : Math.max(0, indexOf(window.from)), to = wave === "urgent" ? 0 : Math.min(11, indexOf(window.to)), key = `${wave}:${from}:${to}`;
+    groups.set(key, { wave, from, to, count: (groups.get(key)?.count ?? 0) + 1 });
+  }
+  const marks = [...groups.values()].sort((a, b) => a.from - b.from || a.to - b.to), rowsEnd = [];
+  for (const mark of marks) {
+    const row = rowsEnd.findIndex((end) => end < mark.from);
+    mark.row = row < 0 ? rowsEnd.length : row;
+    rowsEnd[mark.row] = mark.to;
+  }
+  const base = 62, height = base + 20 + Math.max(1, rowsEnd.length) * 21;
+  const label = t("decision.stripLabel", { urgent: marks.filter(({ wave }) => wave === "urgent").reduce((sum, { count }) => sum + count, 0), window: marks.filter(({ wave }) => wave !== "urgent").reduce((sum, { count }) => sum + count, 0) });
+  return html`<h3>${t("decision.strip")}</h3>
+    <div class="curve-key"><span style="--curve:#64dcc4">${t("decision.calm")}</span><span style="--curve:#4b606b">${t("decision.harsh")}</span></div>
+    <svg class="chart" viewBox="0 0 380 ${height}" role="img" aria-label="${label}">
+      ${Array.from({ length: 12 }, (_, index) => {
+        const month = (first + index) % 12, tall = 8 + profile[month].load * 42;
+        return html`<rect x="${x(index) + 3}" y="${(base - tall).toFixed(1)}" width="24" height="${tall.toFixed(1)}" rx="4" fill="${calm[month] ? "#64dcc4" : "#4b606b"}" opacity="${calm[month] ? 0.75 : 0.6}"/><text x="${x(index) + 15}" y="${base + 14}" text-anchor="middle">${String(month + 1).padStart(2, "0")}</text>`;
+      })}
+      ${marks.map(({ wave, from, to, count, row }) => {
+        const y = base + 21 + row * 21, width = (to - from + 1) * 30 - 6;
+        return html`<rect x="${x(from) + 3}" y="${y}" width="${width}" height="17" rx="8.5" fill="${WAVE_COLORS[wave]}"/><text class="mark" x="${x(from) + 3 + width / 2}" y="${y + 12.5}" text-anchor="middle" fill="#071019">${count}</text>`;
+      })}
     </svg>`;
 }
 
+/** Thickness of one wall from today to the horizon: left alone, and under an option. The scale always holds T-min. */
+function lifeChart(before, after, { minimum }, horizon, name) {
+  const walls = [...before.path, ...after.path].map(([, wall]) => wall);
+  const low = Math.min(minimum, ...walls), high = Math.max(minimum, ...walls), margin = (high - low) * 0.14 || 1;
+  const x = (time) => 40 + (Math.min(time, horizon) / horizon) * 322;
+  const y = (wall) => 14 + ((high + margin - wall) / (high - low + 2 * margin)) * 128;
+  const line = (path) => path.map(([time, wall]) => `${x(time).toFixed(1)},${y(wall).toFixed(1)}`).join(" ");
+  const step = horizon <= 12 ? 2 : horizon <= 24 ? 4 : 6, breach = before.events.find(({ type }) => type === "replace");
+  const showTop = y(minimum) - y(high) > 14;
+  return html`<h3>${t("scenario.curve")}</h3>
+    <div class="curve-key"><span style="--curve:#94a9b3">${t("scenario.none")}</span><span style="--curve:#64dcc4">${name}</span></div>
+    <svg class="chart" viewBox="0 0 380 170" role="img" aria-label="${t("scenario.curveLabel", { years: horizon, wall: formatNumber(before.path[0][1], 1), minimum: formatNumber(minimum, 1) })}${breach ? ` ${t("decision.breachLabel", { value: formatNumber(breach.time, 1) })}` : ""}">
+      <rect x="40" width="322" y="${y(minimum).toFixed(1)}" height="${(146 - y(minimum)).toFixed(1)}" fill="${COLORS.critical}" opacity=".12"/>
+      ${showTop && html`<text x="34" y="${(y(high) + 4).toFixed(1)}" text-anchor="end">${formatNumber(high, 1)}</text>`}
+      <line x1="40" x2="362" y1="${y(minimum).toFixed(1)}" y2="${y(minimum).toFixed(1)}" stroke="${COLORS.critical}" stroke-dasharray="5 4"/>
+      <text x="34" y="${(y(minimum) + 4).toFixed(1)}" text-anchor="end" fill="#ff8a80">${formatNumber(minimum, 1)}</text>
+      <text x="358" y="${Math.min(142, y(minimum) + 13).toFixed(1)}" text-anchor="end" fill="#ff8a80">T-min</text>
+      <polyline points="${line(before.path)}" fill="none" stroke="#94a9b3" stroke-width="2" stroke-linejoin="round"/>
+      <polyline points="${line(after.path)}" fill="none" stroke="#64dcc4" stroke-width="2.5" stroke-linejoin="round"/>
+      ${after.events.filter(({ type }) => type === "coat").map(({ time }) => html`<circle cx="${x(time).toFixed(1)}" cy="${y(after.path.find(([at]) => at >= time)[1]).toFixed(1)}" r="3.5" fill="#071019" stroke="#64dcc4" stroke-width="2"/>`)}
+      ${breach && html`<circle cx="${x(breach.time).toFixed(1)}" cy="${y(minimum).toFixed(1)}" r="4.5" fill="${COLORS.critical}" stroke="#fff" stroke-width="1.5"/>`}
+      ${Array.from({ length: Math.floor(horizon / step) + 1 }, (_, i) => html`<text x="${x(i * step).toFixed(1)}" y="162" text-anchor="middle">${i * step}</text>`)}
+    </svg>
+    <p class="chart-key">${t("decision.chartKey")}${breach && html` <b>${breach.time > 0 ? t("decision.breachLabel", { value: formatNumber(breach.time, 1) }) : t("scenario.breachNow")}</b>`}</p>`;
+}
+
+/** The four options at the same walls and prices. Waiting for T-min is the yardstick, never a choice. */
+function optionRows() {
+  const runs = [simulation.baseline, ...SCENARIOS.map((id) => simulation[id])], { recommended, factor } = simulation;
+  const most = Math.max(...runs.map(({ total }) => total), 1), { scenario } = state.scenario;
+  return html`<p class="hint">${t("decision.lifeAbout", { years: simulation.options.horizon })}</p>
+    <ul class="options">${runs.map((run) => {
+      const { id, total, net, gate } = run, unknown = id === "wash" && factor === null;
+      const chip = unknown ? null : !gate.compliant ? ["fails", COLORS.critical] : id === recommended ? ["best", COLORS.healthy]
+        : net !== undefined && simulation.due.length && !simulation.settles[id] ? ["partial", COLORS.watch] : null;
+      const saving = net === undefined ? t("decision.yardstick") : Math.abs(net) < 1 ? t("decision.netSame")
+        : t(net > 0 ? "decision.netLess" : "decision.netMore", { value: moneyText(Math.abs(net)) });
+      const body = html`<span class="option-head"><b>${scenarioName(id)}</b>${chip && html`<span class="chip-status" style="--status:${chip[1]}">${t(`decision.${chip[0]}`)}</span>`}</span>
+        <strong>${unknown ? "—" : omr(total)}</strong><i><i style="width:${((100 * total) / most).toFixed(1)}%;background:${gate.compliant ? "#64dcc4" : COLORS.critical}"></i></i>
+        <small>${unknown ? t("scenario.noClimate") : saving}</small>
+        ${!gate.compliant && html`<small class="is-loss">${t("decision.failsWhy", { tags: `\u2066${uniqueTags(gate.breaches)}\u2069`, value: moneyText(gate.exposure) })}</small>`}`;
+      return html`<li>${net === undefined ? html`<div class="option">${body}</div>` : html`<button class="option" type="button" data-scenario="${id}" data-key="option-${id}" aria-pressed="${String(id === scenario)}">${body}</button>`}</li>`;
+    })}</ul>
+    <p class="hint">${t(simulation.recommended === null ? "decision.noneFits" : "decision.rule")}</p>
+    ${scenario === "wash" && simulation.washSkipped.length > 0 && html`<p class="hint">${t("scenario.washSkipped", { tags: `\u2066${simulation.washSkipped.join(", ")}\u2069` })}</p>`}`;
+}
+
+/** Work orders follow the readings at the long-term rate, whatever stress test the panel is showing. */
+function urgentOrders() {
+  const { basis, severity, scope } = state.scenario, [urgent] = (basis === "long" && severity === 1 ? decision : decide(scope, REPORT_BASIS)).plan.waves;
+  return urgent.entries.map((item) => ({ assetId: item.asset.id, point: item.governing.index }));
+}
+
+function actionsMarkup({ entry, asset, index }) {
+  const { next } = decision.trust, urgent = urgentOrders(), { basis, severity } = state.scenario, target = entry ? { asset, point: { index } } : next;
+  return html`<div class="decision-actions">
+      <button class="button button-primary" type="button" data-decide="copy" data-key="copy">${icon("copy")}${t("brief.copy")}</button>
+      ${(entry || urgent.length > 0) && html`<button class="button" type="button" data-decide="order" data-key="order">${icon("order")}${entry ? t("decision.order", { point: pointName(asset, index) }) : t("decision.orders", { count: urgent.length })}</button>`}
+      ${entry && html`<a class="button button-dispatch" href="${whatsAppLink(latestAssessment(asset.id))}" target="_blank" rel="noopener noreferrer" data-key="dispatch">${icon("chat")}${t("decision.whatsapp")}</a>`}
+      ${target && html`<button class="button" type="button" data-decide="measure" data-key="measure">${icon("field")}${entry ? t("field.new") : unbroken(t("decision.measure", { tag: target.asset.tag }))}</button>`}
+      <button class="button" type="button" data-decide="passport" data-key="passport">${icon("passport")}${t("decision.passport")}</button>
+    </div>
+    ${(basis !== "long" || severity !== 1) && html`<p class="hint">${t("decision.orderBasis")}</p>`}
+    ${next && html`<p class="hint">${t("decision.next")}: ${t("decision.nextUt", { tag: `\u2066${next.asset.tag}\u2069`, point: pointName(next.asset, next.point.index) })}</p>`}
+    <details data-key="brief"><summary><span>${t("brief.preview")}</span>${icon("chevron")}</summary><pre class="brief" id="brief-text" dir="auto">${briefText()}</pre></details>`;
+}
+
 function renderScenarioForm() {
-  const { scope, scenario, deferral, wash } = state.scenario;
-  const form = $("scenario-form"), climate = climateAt(HOME_REGION);
-  show(form.elements.scope, html`<option value="all">${t("finance.scopeAll")}</option>${state.assets.map(({ id, tag, name }) => html`<option value="${id}">${tag} • ${localized(name)}</option>`)}`);
+  const { scope, scenario, deferral, wash } = state.scenario, { mode, notice } = state.decision;
+  const form = $("scenario-form");
+  show(form.elements.scope, html`<option value="all">${t("decision.scopeAll", { count: state.assets.length })}</option>${state.assets.map(({ id, tag, name }) => html`<option value="${id}">${tag} • ${localized(name)}</option>`)}`);
   form.elements.scope.value = scope;
-  for (const [name, chosen] of [["scenario", scenario], ["deferral", deferral], ["wash", wash]]) {
+  $("decision-back").hidden = scope === "all";
+  for (const [name, chosen] of [["mode", mode], ["deferral", deferral], ["wash", wash]]) {
     for (const button of form.querySelectorAll(`button[data-${name}]`)) button.setAttribute("aria-pressed", String(button.dataset[name] === String(chosen)));
   }
+  $("life-controls").hidden = mode !== "life";
   for (const option of form.querySelectorAll("[data-for]")) option.hidden = option.dataset.for !== scenario;
   for (const input of form.querySelectorAll("[data-unit]")) {
     const { unit } = input.dataset;
-    input.previousElementSibling.textContent = unit === "times" ? `×${input.value}` : unit === "percent" ? `${input.value}%` : `${input.value} ${t(`unit.${unit}`)}`;
+    input.previousElementSibling.textContent = unit === "times" ? `×${input.value}` : `${input.value} ${t(`unit.${unit}`)}`;
   }
-  const salt = climate && saltAcceleration(climate);
-  $("scenario-about").textContent = scenario === "wash" && !climate ? t("scenario.noClimate") : t(`scenario.about.${scenario}`, {
-    years: COATING_LIFE_YEARS, visits: WASH_PROGRAMMES[wash], before: salt && formatNumber(salt, 1), after: salt && formatNumber(salt * simulation.factor, 1),
-  });
+  form.elements.basis.checked = state.scenario.basis === "fast";
+  form.elements.coatingRate.placeholder = simulation.coatings.map((name) => formatNumber(COATINGS[name].rate)).join(" / ");
+  $("decision-notice").textContent = notice ? t(notice.key) : "";
+  $("decision-notice").classList.toggle("is-error", Boolean(notice?.error));
+}
+
+/** Puts the current assumptions in the fields, with the limits the engine enforces. */
+function fillScenarioForm() {
+  for (const input of $("scenario-form").querySelectorAll("input[type=number], input[type=range]")) {
+    const [min, max] = SCENARIO_LIMITS[input.name];
+    Object.assign(input, { min, max });
+    input.value = state.scenario[input.name] ?? "";
+  }
+}
+
+const envelopeOf = (asset, point) => envelope(point, {
+  climate: climateAt(HOME_REGION), insulated: asset.insulated, utTolerance: simulation.options.utTolerance, planningSpread: simulation.options.planningSpread,
+  readings: state.records.filter((record) => record.assetId === asset.id && record.point === point.index),
+});
+
+function driverBars() {
+  const drivers = sensitivity(decision.measured, decision.options, decision.site), most = Math.max(...drivers.map(({ swing }) => swing), 1);
+  const value = (key, number) => (key === "basis" ? t(number === "fast" ? "driver.fast" : "driver.long") : key === "coatingScale" ? ltrText(`×${formatNumber(number, 1)}`) : ltrText(formatNumber(number, Number.isInteger(number) ? 0 : 2)));
+  return html`<h3>${t("engineer.drivers")}</h3><p class="hint">${t("engineer.driversHint")}</p>
+    <ul class="driver-bars">${drivers.map(({ key, ends, flips }) => html`<li><span><b>${t(`driver.${key}`)}</b>${flips && html`<em>${t("engineer.flips")}</em>`}</span>
+      ${ends.map(({ value: number, change }) => html`<div><small>${value(key, number)}</small><i class="${change < 0 ? "is-down" : ""}"><i style="width:${((50 * Math.abs(change)) / most).toFixed(1)}%"></i></i><small>${ltrText(`${change > 0 ? "+" : change < 0 ? "−" : ""}${formatNumber(Math.abs(change))}`)}</small></div>`)}</li>`)}</ul>`;
+}
+
+/** The audit trail. Built only while the drawer is open. */
+function engineerMarkup({ asset, index }) {
+  const { scenario, severity } = state.scenario, { options, rates } = simulation, run = simulation[scenario];
+  const point = decision.plan.entries.find((entry) => entry.asset === asset).points[index];
+  const range = envelopeOf(asset, point), loss = point.rate * (options.deferral / 12), lost = point.nominal - point.reading.thickness;
+  const wall = simulation.baseline.walls.find((item) => item.asset === asset && item.point.index === index);
+  const margin = wall.path[0][1] - point.minimum, life = (rul) => lifeText(rul);
+  const spread = (values, format) => ["p10", "p50", "p90"].map((key) => html`<td>${format(values[key])}</td>`);
+  const planItems = decision.plan.cost.items.filter(([, value]) => value > 0);
+  const replacements = run.walls.reduce((sum, item) => sum + item.replacements, 0);
+  const runs = [simulation.baseline, ...SCENARIOS.map((id) => simulation[id])];
+  return html`
+    <h3>${t("engineer.wall", { tag: asset.tag, point: pointName(asset, index) })}</h3>
+    <p class="formulas" dir="ltr">${t("engineer.formulaRate")}<br>${t("engineer.formulaLoss")}<br>${t("engineer.formulaLife")}</p>
+    <dl class="facts">
+      ${factRow(t("engineer.rate"), ltrText(`${formatNumber(lost, 2)} ÷ ${formatNumber(point.years, 1)} → ${formatNumber(lost / point.years, 3)} mm/yr`), t("driver.long"))}
+      ${options.basis === "fast" && factRow(t("driver.basis"), ltrText(`${formatNumber(point.rate / severity, 3)} mm/yr`), t("driver.fast"))}
+      ${factRow(t("engineer.loss", { months: options.deferral }), ltrText(`${formatNumber(point.rate, 3)} × ${formatNumber(options.deferral / 12, 1)} = ${formatNumber(loss, 2)} mm`), severity !== 1 && ltrText(`×${formatNumber(severity, 1)}`))}
+      ${factRow(t("scenario.singleCoat"), life(singleCoatLife(margin, point.rate, options.coatingFactor)), ltrText(`CR × ${formatNumber(options.coatingFactor, 2)}`))}
+      ${factRow(t("engineer.patchBelow"), life(simulation.patchBelow), t("engineer.patchBelowNote", { years: COATING_LIFE_YEARS, factor: formatNumber(options.coatingFactor, 2) }))}
+    </dl>
+    <div class="order-table scenario-table"><table><thead><tr><th>${t("engineer.range")}</th><th>P10</th><th>P50</th><th>P90</th></tr></thead>
+      <tbody><tr><td>${ltrText("CR mm/yr")}</td>${spread(range.cr, (value) => ltrText(formatNumber(value, 3)))}</tr><tr><td>${ltrText("RUL")}</td>${spread(range.rul, life)}</tr></tbody></table></div>
+    <p class="sources">${range.sources.map(({ id, sigma }) => html`<span>${t(`source.${id}`)} ${ltrText(`±${formatNumber((Math.exp(sigma) - 1) * 100)}%`)}</span>`)}</p>
+    ${range.field?.unreliable && html`<p class="caution">${t(`field.unreliable.${range.field.unreliable}`)}</p>`}
+    <p class="hint">${t("engineer.rangeNote")}</p>
+
+    <h3>${t("engineer.planItems")}</h3>
+    <dl class="facts">${planItems.map(([key, value]) => factRow(t(`plan.cost.${key}`), omr(value)))}
+      ${factRow(t("engineer.total"), omr(decision.plan.cost.total), rangeText(decision.plan.cost))}</dl>
+
+    <h3>${t("engineer.lifeItems", { name: scenarioName(scenario), years: options.horizon })}</h3>
+    <dl class="facts">
+      ${factRow(t("engineer.programme"), omr(run.programme))}
+      ${factRow(t("engineer.replacement"), omr(run.replacement), t("engineer.replacements", { count: replacements }))}
+      ${factRow(t("engineer.downtime"), omr(run.downtime), options.downtimeDays * options.downtimeCost > 0 ? null : t("engineer.downtimeEmpty"))}
+      ${factRow(t("engineer.reworkCost"), omr(run.rework))}
+      ${factRow(t("engineer.credit"), html`<bdi dir="ltr">−${formatNumber(run.credit)}</bdi>`, t("engineer.creditNote"))}
+      ${factRow(t("engineer.total"), html`${omr(run.total)} • ${usd(run.total)}`, rangeText(run))}
+      ${factRow(t("engineer.undiscounted"), omr(run.undiscounted))}
+      ${factRow(t("engineer.exposure"), run.exposure > 0 ? omr(run.exposure) : "—", t("engineer.exposureNote"))}
+    </dl>
+    <div class="order-table scenario-table"><table><thead><tr><th>${t("scenario.choice")}</th><th>${t("scenario.lcc", { years: options.horizon })}</th><th>${t("engineer.netRoi")}</th><th>${t("engineer.gate")}</th></tr></thead>
+      <tbody>${runs.map((item) => html`<tr class="${item.id === scenario ? "is-active" : ""}"><td>${scenarioName(item.id)}</td><td>${omr(item.total)}</td>
+        <td>${item.net === undefined ? "—" : html`${signed(item.net, omr)}<small>${percentText(item.roi)}</small>`}</td><td>${item.gate.compliant ? t("engineer.pass") : html`<span class="is-loss">${t("engineer.fail", { count: item.gate.breaches.length })}</span>`}</td></tr>`)}</tbody></table></div>
+    ${driverBars()}
+    <h3>${t("engineer.notes")}</h3>
+    <dl class="facts">${factRow(t("scenario.treated"), html`<bdi>${t("scenario.treatedValue", simulation)}</bdi>`)}${factRow(t("scenario.area"), measure(simulation.area, "m²"))}${factRow(t("scenario.system"), simulation.coatings.map((name) => t(`coating.${name}`)).join(" • ") || "—")}</dl>
+    <ul class="engineer-notes">${[["noteReplace"], ["noteScope"], ["noteSteel", { rate: formatNumber(rates.steel), share: formatNumber(rates.steelShare * 100) }], ["noteRoi"], ["noteTime"], ["noteMoney", { discount: options.discount, spread: COST_RATES.spread * 100, rate: OMR_PER_USD }], ["noteStandards"]]
+      .map(([key, params]) => html`<li>${t(`engineer.${key}`, params)}</li>`)}</ul>`;
 }
 
 function renderScenario() {
-  runSimulation();
+  decision = decide(state.scenario.scope);
+  ({ simulation } = decision);
+  const { mode } = state.decision, { scenario, horizon } = simulation.options, focus = decisionFocus(), { entry, asset, index } = focus;
+  const profile = homeProfile(), wallOf = ({ walls }) => walls.find((wall) => wall.asset === asset && wall.point.index === index);
+  const chart = (id, name) => lifeChart(wallOf(simulation.baseline), wallOf(simulation[id]), wallOf(simulation.baseline).point, horizon, name);
   renderScenarioForm();
-  const { scenario, deferral, horizon, discount, multiplier } = state.scenario;
-  const { baseline, focus, deferralPenalty } = simulation, run = simulation[scenario];
-  const wallOf = ({ walls }) => walls.find(({ asset, point }) => asset === focus.asset && point.index === focus.point.index);
-  const before = wallOf(baseline), after = wallOf(run), repair = wallOf(simulation.coat).point.repair;
-  const defer = scenario === "defer", months = defer ? deferral : 12;
-  // The deferred wall is already the one at the end of the wait; the others are followed for a year.
-  const thickness = Math.max(0, defer ? after.point.reading.thickness : after.point.reading.thickness - after.point.rate * (months / 12));
-  const loss = after.point.rate * (months / 12);
-  const metric = (label, value, note, tone = "") => html`<div class="metric ${tone}"><span>${label}</span><strong>${value}</strong><small>${note}</small></div>`;
-  const breaches = defer ? run.walls.filter(({ point }) => point.reaches !== null).sort((a, b) => a.point.reaches - b.point.reaches) : [];
-  const unknown = ({ id }) => id === "wash" && simulation.factor === null;
-  const repairText = (kind) => (kind ? t(`scenario.repair.${kind}`) : "—");
-
-  show($("scenario-results"), html`
-    <p class="hint">${t("scenario.focus", { tag: focus.asset.tag, point: pointName(focus.asset, focus.point.index) })}</p>
-    <div class="metrics">
-      ${metric(t("scenario.life"), lifeText(after.point.rul), t("scenario.today", { value: lifeText(focus.rul) }), after.point.rul > focus.rul ? "is-healthy" : after.point.rul < focus.rul ? "is-critical" : "")}
-      ${metric(t("scenario.rate"), measure(after.point.rate, "mm/yr", 3), t("scenario.today", { value: formatNumber(focus.rate, 3) }))}
-      ${metric(t("scenario.thickness", { months }), measure(thickness, "mm", 2), t("scenario.loss", { loss: formatNumber(loss, 2), minimum: formatNumber(focus.point.minimum, 2) }), thickness <= focus.point.minimum ? "is-critical" : "")}
-      ${metric(t("scenario.cost"), omr(run.total), usd(run.total))}
-      ${defer
-        ? metric(t("scenario.penalty"), omr(deferralPenalty), html`${usd(deferralPenalty)} • ${t(Math.abs(deferralPenalty) < 1 ? "scenario.waitSame" : deferralPenalty > 0 ? "scenario.waitDearer" : "scenario.waitCheaper")}`, deferralPenalty >= 1 ? "is-critical" : "")
-        : unknown(run) ? metric(t("finance.net"), "—", "") : metric(t("finance.net"), omr(run.net), usd(run.net), run.net >= 0 ? "is-healthy" : "is-critical")}
-      ${metric(t("finance.roi"), percentText(run.roi), t("scenario.programme", { value: formatNumber(run.programme) }))}
-    </div>
-    ${defer && html`<div class="action" style="--status:${after.point.repair === "replace" ? COLORS.critical : COLORS.watch}"><b>${t("scenario.repair")}</b>
-      <dl class="repair"><div><dt>${t("scenario.repairNow")}</dt><dd>${repairText(repair)}</dd></div>
-      <div><dt>${t("scenario.repairLater")}</dt><dd>${repairText(after.point.repair)}${after.point.repair === "replace" && html` <bdi>(${t("scenario.repairCost", { value: multiplier })})</bdi>`}</dd></div></dl></div>
-      ${breaches.length
-        ? html`<h4>${t("scenario.breaches")}</h4><ul class="breaches">${breaches.map(({ asset, point }) => html`<li><button type="button" data-asset="${asset.id}" data-key="breach-${asset.id}-${point.index}"><b dir="ltr">${asset.tag}</b><span>${pointName(asset, point.index)}</span><strong>${point.reaches > 0 ? t("scenario.breachAt", { value: formatNumber(point.reaches, 2) }) : t("scenario.breachNow")}</strong></button></li>`)}</ul>`
-        : html`<p class="hint">${t("scenario.noBreach")}</p>`}`}`);
-
-  const fact = (key, value) => html`<div><dt>${t(key)}</dt><dd>${value}</dd></div>`;
-  show($("scenario-detail"), html`
-    <h3>${t("scenario.curve")}</h3>${wallChart(before.path, after.path, focus.point, horizon)}
-    <h3>${t("scenario.compare")}</h3>
-    <div class="order-table scenario-table"><table>
-      <thead><tr><th>${t("scenario.choice")}</th><th>RUL</th><th>${t("scenario.lcc", { years: horizon })}</th><th>${t("scenario.netRoi")}</th></tr></thead>
-      <tbody>${[baseline, ...SCENARIOS.map((id) => simulation[id])].map((item) => html`<tr class="${item.id === scenario ? "is-active" : ""}"><td>${scenarioName(item.id)}</td><td>${unknown(item) ? "—" : lifeText(wallOf(item).point.rul)}</td><td>${unknown(item) ? "—" : html`${omr(item.total)}<small>${usd(item.total)}</small>`}</td>
-        <td>${item.net === undefined || unknown(item) ? "—" : html`${signed(item.net, omr)}<small>${percentText(item.roi)}</small>`}</td></tr>`)}</tbody></table></div>
-    ${simulation.factor === null && html`<p class="hint">${t("scenario.noClimate")}</p>`}
-    <h3>${t("scenario.scopeFacts")}</h3>
-    <dl class="facts">
-      ${fact("scenario.treated", html`<bdi>${t("scenario.treatedValue", simulation)}</bdi>`)}
-      ${fact("scenario.area", measure(simulation.area, "m²"))}
-      ${fact("scenario.system", simulation.coatings.map((name) => t(`coating.${name}`)).join(" • ") || "—")}
-      ${scenario === "coat" && fact("scenario.singleCoat", lifeText(singleCoatLife(after.point.reading.thickness - focus.point.minimum, focus.rate)))}
-    </dl>
-    ${scenario === "wash" && simulation.washSkipped.length > 0 && html`<p class="hint">${t("scenario.washSkipped", { tags: simulation.washSkipped.join(", ") })}</p>`}
-    ${[["noteScope"], ["noteTime"], scenario === "coat" && ["noteCoat", { years: COATING_LIFE_YEARS }], ["noteMoney", { discount, spread: COST_RATES.spread * 100, rate: OMR_TO_USD }], ["noteLoss"]]
-      .filter(Boolean).map(([key, params]) => html`<p class="hint">${t(`scenario.${key}`, params)}</p>`)}`);
+  show($("decision-verdict"), verdictMarkup());
+  show($("scenario-results"), mode === "life" ? optionRows() : html`
+    ${entry ? html`<p class="wave-chip" style="--status:${WAVE_COLORS[entry.wave]}"><b>${t(`wave.${entry.wave}`)}</b> ${t(`wave.${entry.wave}.about`)}</p>` : waveRibbon(decision.plan.waves)}
+    ${noticesMarkup(focus)}
+    ${entry ? courseLadder(entry, index) : waveCards(decision.plan)}`);
+  show($("decision-chart"), html`
+    ${mode === "plan" && (profile ? coastalStrip(profile, decision.plan) : html`<p class="hint">${t(state.archiveFailed ? "climate.archiveFailed" : state.archive ? "plan.noSeason" : "climate.loading")}</p>`)}
+    ${mode === "life" ? html`<p class="hint">${t("decision.chartWall", { tag: `\u2066${asset.tag}\u2069`, point: pointName(asset, index) })}</p>${chart(scenario, scenarioName(scenario))}` : entry && chart("coat", t("decision.withPlan"))}`);
+  show($("decision-actions"), actionsMarkup(focus));
+  if ($("engineer").open) show($("scenario-detail"), engineerMarkup(focus));
 }
 
 function changeScenario(change) {
   const scoped = change.scope && change.scope !== state.scenario.scope;
+  if (scoped) state.decision.course = null;
+  state.decision.notice = null;
   Object.assign(state.scenario, change);
   renderScenario();
   drawTwin();
   if (!scoped) return;
+  $("scenario-form").closest(".panel-body").scrollTop = 0;
   if (change.scope === "all") twin?.home();
   else twin?.focusAsset(state.assets.find(({ id }) => id === change.scope));
+}
+
+async function copyBrief() {
+  try {
+    await navigator.clipboard.writeText(briefText());
+    state.decision.notice = { key: "brief.copied" };
+  } catch {
+    $("brief-text").closest("details").open = true;
+    getSelection().selectAllChildren($("brief-text"));
+    state.decision.notice = { key: "gateway.copyFailed", error: true };
+  }
+  $("decision-notice").textContent = t(state.decision.notice.key);
+  $("decision-notice").classList.toggle("is-error", Boolean(state.decision.notice.error));
+}
+
+function measureAt(asset, index) {
+  fieldInput("thickness").value = "";
+  openTab("field");
+  aimField(asset.id, index);
+  fieldInput("thickness").focus();
+}
+
+function decideAction(action) {
+  const { entry, asset, index } = decisionFocus();
+  if (action === "copy") copyBrief();
+  else if (action === "passport") openPassport(entry?.asset.id);
+  else if (action === "measure") {
+    const { next } = decision.trust;
+    if (entry) measureAt(asset, index);
+    else measureAt(next.asset, next.point.index);
+  } else if (action === "order") {
+    if (entry) openOrder([{ assetId: asset.id, point: index }]);
+    else openOrder(urgentOrders(), { batch: true });
+  } else if (action === "stress-off") changeScenario({ basis: "long" });
+  else {
+    $("engineer").open = true;
+    $("scenario-form").elements.basis.focus();
+  }
 }
 
 // ---------------------------------------------------------------- Robot mission and weather window
@@ -2077,7 +2259,7 @@ function renderReport() {
     const rul = Math.min(...item.points.map((point) => point.rul));
     return rul < least.rul ? { rul, tag: item.asset.tag } : least;
   }, { rul: Infinity, tag: "" });
-  const model = financeModel();
+  const { plan: waves } = decide("all", REPORT_BASIS);
   const simulated = assessments.filter(({ points }) => points.some(({ reading }) => reading.simulated)).map(({ asset }) => asset.tag);
   const inspected = INSPECTION_DATES[state.quarter].slice(0, 4);
   const actions = [...new Set(urgent.map(({ asset, governing }) => recommendation(asset, governing)))].map((text) => ({
@@ -2112,9 +2294,12 @@ function renderReport() {
       <tbody>${state.status.comparison.ranking_by_carbon_steel_rate.map(({ location_id: id }) => climateAt(id)).map((location) => html`<tr><td>${regionName(location.location_id)}</td><td>${measure(location.temperature_c, "°C", 1)}</td><td>${measure(location.humidity_percent, "%")}</td>
         <td>${measure(location.chloride_24h_mg_m2_day, "mg/m²·day")}</td><td>${measure(location.annual_tow_hours, "h")}</td><td>${measure(location.carbon_steel_um_per_year, "µm/yr", 1)}</td><td>${location.estimated_iso_9223_category}</td></tr>`)}</tbody></table>
       <p class="report-small">${t("climate.disclaimer")}</p>`}
-    <h2>${t("report.finance", { years: financeNumber("horizon") })}</h2>
-    <table class="report-finance"><tbody>${[["finance.untreated", model.untreated], ["finance.treated", model.treated], ["finance.programCost", financeNumber("programCost")], ["finance.net", model.net]].map(([key, value]) => html`<tr><th>${t(key)}</th><td>${omr(value)}</td><td>${usd(value)}</td></tr>`)}</tbody></table>
-    <p class="report-small">${financeInput("scope").selectedOptions[0].textContent} • ${t("finance.region")}: ${financeInput("region").selectedOptions[0].textContent}. ${t("finance.note", { spread: RISK_ASSUMPTIONS.rateSpread, cui: RISK_ASSUMPTIONS.cuiRateFactor, rate: OMR_TO_USD })}</p>
+    <h2>${t("report.decision")}</h2>
+    <table class="report-decision"><thead><tr><th>${t("report.wave")}</th><th>${t("report.waveAssets")}</th><th>${t("plan.cost")}</th></tr></thead>
+      <tbody>${waves.waves.filter(({ entries }) => entries.length).map(({ id, entries, cost }) => html`<tr><td>${t(`wave.${id}`)} (${entries.length})</td><td><b dir="ltr">${entries.map(({ asset }) => asset.tag).join(", ")}</b></td><td>${cost.total ? rangeText(cost) : "—"}</td></tr>`)}
+      <tr><th colspan="2">${t("report.total")}</th><td><b>${rangeText(waves.cost)}</b></td></tr></tbody></table>
+    <p>${t("decision.exposure")}: <b>${waves.exposure > 0 ? moneyText(waves.exposure) : t("decision.exposureNone")}</b></p>
+    <p class="report-small">${t("report.decisionNote")}</p>
     <h2>${t("passport.title")}</h2>
     ${reportPassport.assessments === assessments ? html`${passportSummary(reportPassport.passport)}<p class="report-small">${t("passport.statement")}${hasBrand() && ` ${t("brand.unsealed")}`}</p>` : html`<p class="report-small">${t("passport.reportHint")}</p>`}
     ${visionFooter()}`);
@@ -2157,7 +2342,7 @@ function renderPanel() {
   for (const section of document.querySelectorAll("[data-panel].panel-body")) section.hidden = section.dataset.panel !== tab;
   if (!tab) return;
   $("panel-title").textContent = t(TABS[tab]);
-  ({ assets: renderAssetTree, field: renderField, climate: renderClimate, finance: renderFinance, scenario: renderScenario, mission: renderMission, data: renderData })[tab]();
+  ({ assets: renderAssetTree, field: renderField, climate: renderClimate, scenario: renderScenario, mission: renderMission, data: renderData })[tab]();
   if (tab === "scenario") drawTwin();
 }
 
@@ -2190,7 +2375,6 @@ function openTab(tab) {
 
 function renderSelection() {
   renderInspector();
-  renderFinanceForm();
   renderPanel();
   twin?.select(state.selected ? assessmentOf(state.selected.id).asset : null);
 }
@@ -2290,7 +2474,6 @@ function applyLanguage() {
   renderBasemapButton();
   renderRegionMenu();
   renderLegend();
-  renderFinanceForm();
   renderFieldForm();
   renderData();
   assess();
@@ -2334,7 +2517,6 @@ async function loadClimate() {
   renderConnection();
   renderKpis();
   renderRegionMenu();
-  renderFinanceForm();
   renderInspector();
   renderPanel();
 }
@@ -2390,7 +2572,7 @@ function bindEvents() {
   on("command-list", "mousedown", (event) => event.preventDefault());
   onData("command-list", "result", (index) => chooseResult(Number(index)));
 
-  on("action-simulate", "click", simulateSavings);
+  on("action-simulate", "click", openDecision);
   on("action-order", "click", orderCritical);
   on("action-dismiss", "click", () => { state.actionHidden = true; renderAction(); $("language-button").focus(); });
   on("tour-button", "click", () => goToStep(0));
@@ -2493,6 +2675,7 @@ function bindEvents() {
   });
   onData("inspector", "passport", () => openPassport(state.selected.id));
   onData("inspector", "what-if", () => {
+    Object.assign(state.decision, { mode: "plan", course: state.selected.point });
     state.scenario.scope = state.selected.id;
     openTab("scenario");
     $("panel").focus({ preventScroll: true });
@@ -2506,14 +2689,39 @@ function bindEvents() {
   window.addEventListener("hashchange", checkPassportLink);
 
   on("scenario-form", "submit", (event) => event.preventDefault());
+  fillScenarioForm();
   on("scenario-form", "input", (event) => {
-    const { name, value } = event.target;
-    changeScenario({ [name]: ["scope", "basis"].includes(name) ? value : Number(value) });
+    const { name, value, valueAsNumber, checked } = event.target;
+    if (name === "scope") return changeScenario({ scope: value });
+    if (name === "basis") return changeScenario({ basis: checked ? "fast" : "long" });
+    // An emptied field goes back to its default, and an empty coating price to the catalogue.
+    const typed = Number.isNaN(valueAsNumber) ? SCENARIO_DEFAULTS[name] : valueAsNumber, [low, high] = SCENARIO_LIMITS[name];
+    changeScenario({ [name]: typed === null ? null : Math.min(high, Math.max(low, typed)) });
+    if (state.selected) renderInspector();
   });
-  onData("scenario-choice", "scenario", (scenario) => changeScenario({ scenario }));
+  // Shows the value in use once the field is left, in case it was limited or emptied.
+  on("scenario-form", "change", (event) => { if (event.target.type === "number") event.target.value = state.scenario[event.target.name] ?? ""; });
+  on("decision-reset", "click", () => {
+    const { scenario, scope } = state.scenario;
+    changeScenario({ ...SCENARIO_DEFAULTS, scenario, scope });
+    fillScenarioForm();
+    renderScenarioForm();
+    if (state.selected) renderInspector();
+  });
+  on("decision-back", "click", () => changeScenario({ scope: "all" }));
+  on("engineer", "toggle", () => { if ($("engineer").open) renderScenario(); });
+  onData("decision-mode", "mode", (mode) => { state.decision.mode = mode; renderScenario(); });
   onData("scenario-deferral", "deferral", (months) => changeScenario({ deferral: Number(months) }));
   onData("scenario-wash", "wash", (percent) => changeScenario({ wash: Number(percent) }));
+  onData("scenario-results", "scenario", (scenario) => changeScenario({ scenario }));
   onData("scenario-results", "asset", (scope) => changeScenario({ scope }));
+  onData("scenario-results", "course", (course) => { state.decision.course = Number(course); renderScenario(); });
+  onData("scenario-results", "wave", (wave) => {
+    $(`wave-${wave}`).open = true;
+    $(`wave-${wave}`).scrollIntoView({ block: "nearest" });
+  });
+  onData("scenario-results", "decide", decideAction);
+  onData("decision-actions", "decide", decideAction);
 
   on("mission-form", "submit", (event) => {
     event.preventDefault();
@@ -2576,10 +2784,6 @@ function bindEvents() {
   onData("climate", "fly", (id) => { if (compactLayout.matches) openTab(null); goToRegion(id); });
   onData("climate", "metric", (metric) => { state.metric = metric; renderClimate(); });
   onData("climate", "retry", () => { state.dataFailed = false; renderClimate(); loadClimate(); });
-
-  on("finance-form", "submit", (event) => event.preventDefault());
-  on("finance-form", "input", renderFinance);
-  onData("finance-detail", "asset", (id) => selectAsset(id));
 
   on("csv-file", "change", async (event) => { await importFile(event.target.files[0]); event.target.value = ""; });
   const dropzone = $("dropzone");

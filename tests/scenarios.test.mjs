@@ -7,7 +7,7 @@ import { createBrand, readBrand } from "../js/branding.js";
 import { rankEntries } from "../js/search.js";
 import { ROBOT, crawlDistance, createWaypoint, missionFile, pipeLine, planMission } from "../js/mission.js";
 import { issuePassport, passportInLink, qrSegments, sha256, verifyLink, verifyPassport } from "../js/passport.js";
-import { coatingCost, surfaceArea } from "../js/planner.js";
+import { COST_RATES, coatingCost, surfaceArea } from "../js/planner.js";
 import { createAssets } from "../js/plant.js";
 import { SCENARIO_DEFAULTS, followWall, simulate, singleCoatLife, washFactor } from "../js/scenario.js";
 
@@ -44,17 +44,18 @@ test("deferral removes CR × years, and reaching T-min turns a recoat into a pla
   assert.equal(wallOf(run(fast, { severity: 1.25 }).defer, governing).repair, "replace");
 });
 
-test("a replacement costs the chosen multiple of the same wall's recoat", () => {
+test("a replacement costs new plate at the emergency rate plus its own coating", () => {
   const tank = assessed("TK-705", { rate: 0.8, minimum: 9, reading: { thickness: 9.4 } });
   tank.points = [tank.governing];
-  const recoat = coatingCost(tank.asset, "c5High", surfaceArea(tank.asset, 0)).total;
-  for (const multiplier of [6, 10]) {
-    const result = run(tank, { multiplier, discount: 0, horizon: 6 });
-    near(result.defer.replacement, recoat * multiplier, 1e-6);
+  const surface = surfaceArea(tank.asset, 0), topcoat = coatingCost(tank.asset, "c5High", surface).total;
+  const onCosts = 1 + COST_RATES.engineering + COST_RATES.contingency;
+  for (const [steelReplaceRate, emergencySurchargeFactor] of [[240, 1.5], [300, 1]]) {
+    const result = run(tank, { steelReplaceRate, emergencySurchargeFactor, discount: 0, horizon: 6 });
+    near(result.defer.replacement, surface * steelReplaceRate * emergencySurchargeFactor * onCosts + topcoat, 1e-6);
     near(result.defer.programme, 0);
   }
   // Discounting to the day the wall reaches T-min, half a year from now.
-  near(run(tank, { discount: 6, horizon: 6 }).defer.replacement, (recoat * 8) / 1.06 ** 0.5, 1e-6);
+  near(run(tank, { discount: 6, horizon: 6 }).defer.replacement, (surface * 360 * onCosts + topcoat) / 1.06 ** 0.5, 1e-6);
 });
 
 test("a barrier coating leaves 22% of the rate, and is renewed every 12 years", () => {
@@ -72,18 +73,16 @@ test("a barrier coating leaves 22% of the rate, and is renewed every 12 years", 
   near(singleCoatLife(0.4, 0.2), 0.4 / 0.044);
 });
 
-test("savings compare whole life-cycle costs, and ROI is measured against the programme", () => {
+test("savings compare whole life-cycle costs, and ROI is measured against all of them", () => {
   const { baseline, coat, wash } = run(assessAsset(assetOf("TK-705"), 3));
   for (const scenario of [coat, wash]) {
-    near(scenario.net, baseline.total - scenario.programme - scenario.replacement, 1e-6);
-    near(scenario.roi, scenario.net / scenario.programme);
+    near(scenario.net, baseline.total - scenario.total, 1e-6);
+    near(scenario.roi, scenario.net / scenario.total);
   }
   assert.equal(baseline.programme, 0);
-  // Every wall outlives a six-year study: the coating is pure cost, and the simulator must say so.
+  // Every wall outlives a six-year study: nothing is due, so nothing is painted early and nothing is gained.
   const healthy = run(assessAsset(assetOf("TK-502"), 3), { horizon: 6 });
-  assert.equal(healthy.baseline.total, 0);
-  assert.ok(healthy.coat.net < 0);
-  assert.equal(healthy.coat.roi, -1);
+  assert.deepEqual([healthy.baseline.total, healthy.coat.net, healthy.coat.roi], [0, 0, null]);
 });
 
 test("washing lowers only the salt multiplier, and never below clean air", () => {
