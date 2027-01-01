@@ -179,6 +179,7 @@ const TEXT = {
   "map.zoomOut": ["تصغير", "Zoom out"],
   "map.north": ["توجيه نحو الشمال", "Face north"],
   "map.home": ["العودة إلى التوأم الرقمي", "Return to the digital twin"],
+  "map.orbit": ["جولة دائرية بطيئة حول المنشأة", "Slow orbit around the plant"],
   "map.satellite": ["الخريطة الفضائية", "Satellite map"],
   "map.dark": ["الخريطة الداكنة", "Dark map"],
   "map.unavailable": ["تعذّر تشغيل الخريطة ثلاثية الأبعاد. تحقق من الاتصال بالإنترنت ودعم WebGL. بقية الأدوات تعمل.", "The 3D map could not start. Check the internet connection and WebGL support. All other tools still work."],
