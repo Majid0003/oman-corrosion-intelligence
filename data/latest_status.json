@@ -1,42 +1,42 @@
 {
-  "generated_at": "2027-01-02T00:36:18+04:00",
+  "generated_at": "2027-01-02T06:44:52+04:00",
   "method_version": "2.0",
   "risk_method": "ISO 9223:2012 dose-response estimate from trailing 365-day Open-Meteo data; not a certified ISO 9223 determination.",
   "locations": [
     {
-      "timestamp": "2027-01-02T00:30+04:00",
+      "timestamp": "2027-01-02T06:45+04:00",
       "location_id": "sohar-port",
       "location_name": "ميناء صحار الصناعي والمنطقة الحرة",
       "latitude": 24.4961,
       "longitude": 56.6186,
-      "temperature_c": 20.3,
-      "humidity_percent": 67,
-      "dew_point_c": 14.0,
-      "wind_speed_kmh": 13.2,
-      "wind_direction_deg": 265,
+      "temperature_c": 17.2,
+      "humidity_percent": 72,
+      "dew_point_c": 12.0,
+      "wind_speed_kmh": 9.9,
+      "wind_direction_deg": 289,
       "wind_origin": "البر",
       "precipitation_24h_mm": 0.1,
       "tow_24h_hours": 0,
-      "chloride_24h_mg_m2_day": 17.3,
-      "marine_salinity_index": 39.8,
+      "chloride_24h_mg_m2_day": 11.8,
+      "marine_salinity_index": 34.9,
       "annual_temperature_c": 29.77,
-      "annual_humidity_percent": 54.65,
+      "annual_humidity_percent": 54.66,
       "annual_tow_hours": 814,
-      "annual_so2_mg_m2_day": 7.51,
+      "annual_so2_mg_m2_day": 7.5,
       "annual_chloride_mg_m2_day": 239.6,
-      "carbon_steel_um_per_year": 63.79,
+      "carbon_steel_um_per_year": 63.8,
       "galvanized_steel_um_per_year": 7.16,
       "aluminum_um_per_year": 2.17,
       "estimated_iso_9223_category": "C4",
       "galvanized_steel_category": "C5",
       "aluminum_category": "C5",
       "sea": "بحر عُمان",
-      "assessed_through": "2027-01-02T00:00+04:00",
+      "assessed_through": "2027-01-02T06:00+04:00",
       "uncertainty_range": {
         "carbon_steel": {
           "um_per_year": [
-            44.65,
-            92.29
+            44.66,
+            92.31
           ],
           "categories": [
             "C3",
@@ -70,25 +70,25 @@
       "alerts": []
     },
     {
-      "timestamp": "2027-01-02T00:30+04:00",
+      "timestamp": "2027-01-02T06:45+04:00",
       "location_id": "sohar-madayn",
       "location_name": "منطقة صحار الصناعية - مدائن",
       "latitude": 24.3642,
       "longitude": 56.6311,
-      "temperature_c": 19.2,
-      "humidity_percent": 72,
-      "dew_point_c": 14.0,
-      "wind_speed_kmh": 19.0,
-      "wind_direction_deg": 265,
+      "temperature_c": 15.9,
+      "humidity_percent": 82,
+      "dew_point_c": 12.8,
+      "wind_speed_kmh": 8.4,
+      "wind_direction_deg": 259,
       "wind_origin": "البر",
       "precipitation_24h_mm": 1.3,
-      "tow_24h_hours": 3,
-      "chloride_24h_mg_m2_day": 17.3,
-      "marine_salinity_index": 39.8,
-      "annual_temperature_c": 29.85,
-      "annual_humidity_percent": 52.43,
-      "annual_tow_hours": 1115,
-      "annual_so2_mg_m2_day": 7.51,
+      "tow_24h_hours": 0,
+      "chloride_24h_mg_m2_day": 11.8,
+      "marine_salinity_index": 34.9,
+      "annual_temperature_c": 29.86,
+      "annual_humidity_percent": 52.42,
+      "annual_tow_hours": 1112,
+      "annual_so2_mg_m2_day": 7.5,
       "annual_chloride_mg_m2_day": 46.0,
       "carbon_steel_um_per_year": 24.72,
       "galvanized_steel_um_per_year": 2.8,
@@ -97,12 +97,12 @@
       "galvanized_steel_category": "C4",
       "aluminum_category": "C4",
       "sea": "بحر عُمان",
-      "assessed_through": "2027-01-02T00:00+04:00",
+      "assessed_through": "2027-01-02T06:00+04:00",
       "uncertainty_range": {
         "carbon_steel": {
           "um_per_year": [
-            18.33,
-            34.24
+            18.32,
+            34.23
           ],
           "categories": [
             "C2",
@@ -122,7 +122,7 @@
         "aluminum": {
           "um_per_year": [
             0.55,
-            1.15
+            1.14
           ],
           "categories": [
             "C3",
@@ -131,44 +131,44 @@
         }
       },
       "notes": [
-        "متوسط الحرارة السنوي (29.85) خارج نطاق معادلات ISO 9223 (-17.1 إلى 28.7)؛ حُسبت المعدلات عند حد النطاق."
+        "متوسط الحرارة السنوي (29.86) خارج نطاق معادلات ISO 9223 (-17.1 إلى 28.7)؛ حُسبت المعدلات عند حد النطاق."
       ],
       "alerts": []
     },
     {
-      "timestamp": "2027-01-02T00:30+04:00",
+      "timestamp": "2027-01-02T06:45+04:00",
       "location_id": "duqm",
       "location_name": "المنطقة الاقتصادية الخاصة بالدقم",
       "latitude": 19.6643,
       "longitude": 57.7047,
-      "temperature_c": 22.7,
-      "humidity_percent": 79,
-      "dew_point_c": 18.9,
-      "wind_speed_kmh": 7.7,
-      "wind_direction_deg": 106,
-      "wind_origin": "بحر العرب",
+      "temperature_c": 19.9,
+      "humidity_percent": 91,
+      "dew_point_c": 18.4,
+      "wind_speed_kmh": 9.5,
+      "wind_direction_deg": 302,
+      "wind_origin": "البر",
       "precipitation_24h_mm": 0.0,
-      "tow_24h_hours": 0,
-      "chloride_24h_mg_m2_day": 1695.3,
-      "marine_salinity_index": 100.0,
+      "tow_24h_hours": 5,
+      "chloride_24h_mg_m2_day": 1447.5,
+      "marine_salinity_index": 99.5,
       "annual_temperature_c": 27.09,
-      "annual_humidity_percent": 66.45,
-      "annual_tow_hours": 2897,
+      "annual_humidity_percent": 66.46,
+      "annual_tow_hours": 2902,
       "annual_so2_mg_m2_day": 1.03,
-      "annual_chloride_mg_m2_day": 262.4,
-      "carbon_steel_um_per_year": 88.05,
+      "annual_chloride_mg_m2_day": 262.8,
+      "carbon_steel_um_per_year": 88.17,
       "galvanized_steel_um_per_year": 7.21,
-      "aluminum_um_per_year": 2.46,
+      "aluminum_um_per_year": 2.47,
       "estimated_iso_9223_category": "C5",
       "galvanized_steel_category": "C5",
       "aluminum_category": "C5",
       "sea": "بحر العرب",
-      "assessed_through": "2027-01-02T00:00+04:00",
+      "assessed_through": "2027-01-02T06:00+04:00",
       "uncertainty_range": {
         "carbon_steel": {
           "um_per_year": [
-            60.04,
-            129.79
+            60.11,
+            129.96
           ],
           "categories": [
             "C4",
@@ -177,8 +177,8 @@
         },
         "galvanized_steel": {
           "um_per_year": [
-            5.02,
-            10.35
+            5.03,
+            10.36
           ],
           "categories": [
             "C5",
@@ -202,40 +202,40 @@
       "alerts": [
         {
           "type": "salt_spray",
-          "value": 1695.3,
-          "threshold": 1189.1
+          "value": 1447.5,
+          "threshold": 1208.4
         }
       ]
     },
     {
-      "timestamp": "2027-01-02T00:30+04:00",
+      "timestamp": "2027-01-02T06:45+04:00",
       "location_id": "sur",
       "location_name": "المنطقة الصناعية بصور",
       "latitude": 22.5667,
       "longitude": 59.5289,
-      "temperature_c": 20.9,
-      "humidity_percent": 77,
-      "dew_point_c": 16.7,
-      "wind_speed_kmh": 6.4,
-      "wind_direction_deg": 170,
+      "temperature_c": 19.5,
+      "humidity_percent": 79,
+      "dew_point_c": 15.8,
+      "wind_speed_kmh": 10.0,
+      "wind_direction_deg": 206,
       "wind_origin": "البر",
       "precipitation_24h_mm": 0.0,
-      "tow_24h_hours": 7,
-      "chloride_24h_mg_m2_day": 59.8,
-      "marine_salinity_index": 56.2,
+      "tow_24h_hours": 1,
+      "chloride_24h_mg_m2_day": 51.6,
+      "marine_salinity_index": 54.2,
       "annual_temperature_c": 29.66,
       "annual_humidity_percent": 53.15,
-      "annual_tow_hours": 596,
+      "annual_tow_hours": 595,
       "annual_so2_mg_m2_day": 1.59,
       "annual_chloride_mg_m2_day": 97.9,
-      "carbon_steel_um_per_year": 34.23,
-      "galvanized_steel_um_per_year": 4.24,
+      "carbon_steel_um_per_year": 34.22,
+      "galvanized_steel_um_per_year": 4.23,
       "aluminum_um_per_year": 1.22,
       "estimated_iso_9223_category": "C3",
       "galvanized_steel_category": "C5",
       "aluminum_category": "C4",
       "sea": "بحر عُمان",
-      "assessed_through": "2027-01-02T00:00+04:00",
+      "assessed_through": "2027-01-02T06:00+04:00",
       "uncertainty_range": {
         "carbon_steel": {
           "um_per_year": [
@@ -274,34 +274,34 @@
       "alerts": []
     },
     {
-      "timestamp": "2027-01-02T00:30+04:00",
+      "timestamp": "2027-01-02T06:45+04:00",
       "location_id": "rusayl",
       "location_name": "منطقة الرسيل الصناعية - مدائن",
       "latitude": 23.5686,
       "longitude": 58.1917,
-      "temperature_c": 21.0,
-      "humidity_percent": 75,
-      "dew_point_c": 16.4,
-      "wind_speed_kmh": 0.2,
-      "wind_direction_deg": 90,
+      "temperature_c": 18.9,
+      "humidity_percent": 78,
+      "dew_point_c": 15.0,
+      "wind_speed_kmh": 11.6,
+      "wind_direction_deg": 257,
       "wind_origin": "البر",
       "precipitation_24h_mm": 0.2,
       "tow_24h_hours": 0,
-      "chloride_24h_mg_m2_day": 64.5,
-      "marine_salinity_index": 57.2,
+      "chloride_24h_mg_m2_day": 51.3,
+      "marine_salinity_index": 54.1,
       "annual_temperature_c": 29.97,
       "annual_humidity_percent": 49.12,
       "annual_tow_hours": 459,
       "annual_so2_mg_m2_day": 12.63,
       "annual_chloride_mg_m2_day": 24.6,
-      "carbon_steel_um_per_year": 18.3,
+      "carbon_steel_um_per_year": 18.29,
       "galvanized_steel_um_per_year": 1.95,
       "aluminum_um_per_year": 0.53,
       "estimated_iso_9223_category": "C2",
       "galvanized_steel_category": "C3",
       "aluminum_category": "C3",
       "sea": "بحر عُمان",
-      "assessed_through": "2027-01-02T00:00+04:00",
+      "assessed_through": "2027-01-02T06:00+04:00",
       "uncertainty_range": {
         "carbon_steel": {
           "um_per_year": [
@@ -340,39 +340,39 @@
       "alerts": []
     },
     {
-      "timestamp": "2027-01-02T00:30+04:00",
+      "timestamp": "2027-01-02T06:45+04:00",
       "location_id": "seeb",
       "location_name": "السيب / مسقط الساحلية",
       "latitude": 23.6703,
       "longitude": 58.1891,
-      "temperature_c": 21.1,
-      "humidity_percent": 84,
-      "dew_point_c": 18.3,
-      "wind_speed_kmh": 1.3,
-      "wind_direction_deg": 45,
-      "wind_origin": "بحر عُمان",
+      "temperature_c": 20.2,
+      "humidity_percent": 76,
+      "dew_point_c": 15.8,
+      "wind_speed_kmh": 13.6,
+      "wind_direction_deg": 278,
+      "wind_origin": "البر",
       "precipitation_24h_mm": 1.0,
-      "tow_24h_hours": 1,
-      "chloride_24h_mg_m2_day": 179.0,
-      "marine_salinity_index": 71.0,
-      "annual_temperature_c": 29.08,
+      "tow_24h_hours": 0,
+      "chloride_24h_mg_m2_day": 141.2,
+      "marine_salinity_index": 67.8,
+      "annual_temperature_c": 29.09,
       "annual_humidity_percent": 57.48,
-      "annual_tow_hours": 1084,
+      "annual_tow_hours": 1083,
       "annual_so2_mg_m2_day": 12.63,
-      "annual_chloride_mg_m2_day": 79.3,
-      "carbon_steel_um_per_year": 39.87,
+      "annual_chloride_mg_m2_day": 79.2,
+      "carbon_steel_um_per_year": 39.84,
       "galvanized_steel_um_per_year": 3.99,
       "aluminum_um_per_year": 1.21,
       "estimated_iso_9223_category": "C3",
       "galvanized_steel_category": "C4",
       "aluminum_category": "C4",
       "sea": "بحر عُمان",
-      "assessed_through": "2027-01-02T00:00+04:00",
+      "assessed_through": "2027-01-02T06:00+04:00",
       "uncertainty_range": {
         "carbon_steel": {
           "um_per_year": [
-            29.27,
-            55.62
+            29.25,
+            55.58
           ],
           "categories": [
             "C3",
@@ -401,44 +401,44 @@
         }
       },
       "notes": [
-        "متوسط الحرارة السنوي (29.08) خارج نطاق معادلات ISO 9223 (-17.1 إلى 28.7)؛ حُسبت المعدلات عند حد النطاق."
+        "متوسط الحرارة السنوي (29.09) خارج نطاق معادلات ISO 9223 (-17.1 إلى 28.7)؛ حُسبت المعدلات عند حد النطاق."
       ],
       "alerts": []
     },
     {
-      "timestamp": "2027-01-02T00:30+04:00",
+      "timestamp": "2027-01-02T06:45+04:00",
       "location_id": "raysut",
       "location_name": "منطقة ريسوت الصناعية وميناء صلالة",
       "latitude": 16.9519,
       "longitude": 53.9989,
-      "temperature_c": 24.0,
-      "humidity_percent": 75,
-      "dew_point_c": 19.2,
-      "wind_speed_kmh": 3.5,
-      "wind_direction_deg": 78,
-      "wind_origin": "بحر العرب",
+      "temperature_c": 23.1,
+      "humidity_percent": 67,
+      "dew_point_c": 16.8,
+      "wind_speed_kmh": 3.1,
+      "wind_direction_deg": 332,
+      "wind_origin": "البر",
       "precipitation_24h_mm": 0.0,
-      "tow_24h_hours": 6,
-      "chloride_24h_mg_m2_day": 1369.5,
-      "marine_salinity_index": 98.8,
-      "annual_temperature_c": 26.78,
-      "annual_humidity_percent": 67.94,
+      "tow_24h_hours": 1,
+      "chloride_24h_mg_m2_day": 1675.8,
+      "marine_salinity_index": 100.0,
+      "annual_temperature_c": 26.79,
+      "annual_humidity_percent": 67.97,
       "annual_tow_hours": 2683,
       "annual_so2_mg_m2_day": 2.45,
-      "annual_chloride_mg_m2_day": 1194.1,
-      "carbon_steel_um_per_year": 175.74,
-      "galvanized_steel_um_per_year": 13.01,
-      "aluminum_um_per_year": 4.67,
+      "annual_chloride_mg_m2_day": 1194.9,
+      "carbon_steel_um_per_year": 175.95,
+      "galvanized_steel_um_per_year": 13.02,
+      "aluminum_um_per_year": 4.68,
       "estimated_iso_9223_category": "C5",
       "galvanized_steel_category": "CX",
       "aluminum_category": "CX",
       "sea": "بحر العرب",
-      "assessed_through": "2027-01-02T00:00+04:00",
+      "assessed_through": "2027-01-02T06:00+04:00",
       "uncertainty_range": {
         "carbon_steel": {
           "um_per_year": [
-            156.65,
-            175.75
+            156.92,
+            175.99
           ],
           "categories": [
             "C5",
@@ -447,8 +447,8 @@
         },
         "galvanized_steel": {
           "um_per_year": [
-            11.69,
-            13.01
+            11.7,
+            13.03
           ],
           "categories": [
             "CX",
@@ -457,8 +457,8 @@
         },
         "aluminum": {
           "um_per_year": [
-            4.17,
-            4.67
+            4.18,
+            4.68
           ],
           "categories": [
             "CX",
@@ -467,44 +467,44 @@
         }
       },
       "notes": [
-        "ترسب الكلوريد (1194.1) خارج نطاق معادلات ISO 9223 (0.4 إلى 760.5)؛ حُسبت المعدلات عند حد النطاق."
+        "ترسب الكلوريد (1194.9) خارج نطاق معادلات ISO 9223 (0.4 إلى 760.5)؛ حُسبت المعدلات عند حد النطاق."
       ],
       "alerts": []
     },
     {
-      "timestamp": "2027-01-02T00:30+04:00",
+      "timestamp": "2027-01-02T06:45+04:00",
       "location_id": "duqm-port",
       "location_name": "ميناء الدقم والحوض الجاف",
       "latitude": 19.6714,
       "longitude": 57.7128,
-      "temperature_c": 22.7,
-      "humidity_percent": 79,
-      "dew_point_c": 19.0,
-      "wind_speed_kmh": 7.7,
-      "wind_direction_deg": 106,
-      "wind_origin": "بحر العرب",
+      "temperature_c": 19.9,
+      "humidity_percent": 91,
+      "dew_point_c": 18.5,
+      "wind_speed_kmh": 9.5,
+      "wind_direction_deg": 302,
+      "wind_origin": "البر",
       "precipitation_24h_mm": 0.0,
-      "tow_24h_hours": 0,
-      "chloride_24h_mg_m2_day": 1745.6,
-      "marine_salinity_index": 100.0,
+      "tow_24h_hours": 5,
+      "chloride_24h_mg_m2_day": 1490.3,
+      "marine_salinity_index": 99.9,
       "annual_temperature_c": 27.14,
-      "annual_humidity_percent": 66.45,
-      "annual_tow_hours": 2897,
+      "annual_humidity_percent": 66.46,
+      "annual_tow_hours": 2902,
       "annual_so2_mg_m2_day": 1.03,
-      "annual_chloride_mg_m2_day": 276.1,
-      "carbon_steel_um_per_year": 90.96,
-      "galvanized_steel_um_per_year": 7.45,
-      "aluminum_um_per_year": 2.55,
+      "annual_chloride_mg_m2_day": 276.5,
+      "carbon_steel_um_per_year": 91.08,
+      "galvanized_steel_um_per_year": 7.46,
+      "aluminum_um_per_year": 2.56,
       "estimated_iso_9223_category": "C5",
       "galvanized_steel_category": "C5",
       "aluminum_category": "C5",
       "sea": "بحر العرب",
-      "assessed_through": "2027-01-02T00:00+04:00",
+      "assessed_through": "2027-01-02T06:00+04:00",
       "uncertainty_range": {
         "carbon_steel": {
           "um_per_year": [
-            61.99,
-            134.12
+            62.06,
+            134.28
           ],
           "categories": [
             "C4",
@@ -513,8 +513,8 @@
         },
         "galvanized_steel": {
           "um_per_year": [
-            5.19,
-            10.7
+            5.2,
+            10.71
           ],
           "categories": [
             "C5",
@@ -538,8 +538,8 @@
       "alerts": [
         {
           "type": "salt_spray",
-          "value": 1745.6,
-          "threshold": 1240.1
+          "value": 1490.3,
+          "threshold": 1253.7
         }
       ]
     }
@@ -548,32 +548,32 @@
     "ranking_by_carbon_steel_rate": [
       {
         "location_id": "raysut",
-        "carbon_steel_um_per_year": 175.74,
+        "carbon_steel_um_per_year": 175.95,
         "estimated_iso_9223_category": "C5"
       },
       {
         "location_id": "duqm-port",
-        "carbon_steel_um_per_year": 90.96,
+        "carbon_steel_um_per_year": 91.08,
         "estimated_iso_9223_category": "C5"
       },
       {
         "location_id": "duqm",
-        "carbon_steel_um_per_year": 88.05,
+        "carbon_steel_um_per_year": 88.17,
         "estimated_iso_9223_category": "C5"
       },
       {
         "location_id": "sohar-port",
-        "carbon_steel_um_per_year": 63.79,
+        "carbon_steel_um_per_year": 63.8,
         "estimated_iso_9223_category": "C4"
       },
       {
         "location_id": "seeb",
-        "carbon_steel_um_per_year": 39.87,
+        "carbon_steel_um_per_year": 39.84,
         "estimated_iso_9223_category": "C3"
       },
       {
         "location_id": "sur",
-        "carbon_steel_um_per_year": 34.23,
+        "carbon_steel_um_per_year": 34.22,
         "estimated_iso_9223_category": "C3"
       },
       {
@@ -583,38 +583,38 @@
       },
       {
         "location_id": "rusayl",
-        "carbon_steel_um_per_year": 18.3,
+        "carbon_steel_um_per_year": 18.29,
         "estimated_iso_9223_category": "C2"
       }
     ],
     "metrics": {
       "temperature_c": {
-        "mean": 21.49,
+        "mean": 19.32,
         "highest": {
           "location_id": "raysut",
-          "value": 24.0
+          "value": 23.1
         },
         "lowest": {
           "location_id": "sohar-madayn",
-          "value": 19.2
+          "value": 15.9
         }
       },
       "humidity_percent": {
-        "mean": 76.0,
+        "mean": 79.5,
         "highest": {
-          "location_id": "seeb",
-          "value": 84
+          "location_id": "duqm-port",
+          "value": 91
         },
         "lowest": {
-          "location_id": "sohar-port",
+          "location_id": "raysut",
           "value": 67
         }
       },
       "tow_24h_hours": {
-        "mean": 2.12,
+        "mean": 1.5,
         "highest": {
-          "location_id": "sur",
-          "value": 7
+          "location_id": "duqm-port",
+          "value": 5
         },
         "lowest": {
           "location_id": "sohar-port",
@@ -622,21 +622,21 @@
         }
       },
       "chloride_24h_mg_m2_day": {
-        "mean": 643.54,
+        "mean": 610.16,
         "highest": {
-          "location_id": "duqm-port",
-          "value": 1745.6
+          "location_id": "raysut",
+          "value": 1675.8
         },
         "lowest": {
           "location_id": "sohar-port",
-          "value": 17.3
+          "value": 11.8
         }
       },
       "annual_tow_hours": {
-        "mean": 1568.12,
+        "mean": 1568.75,
         "highest": {
           "location_id": "duqm-port",
-          "value": 2897
+          "value": 2902
         },
         "lowest": {
           "location_id": "rusayl",
@@ -644,10 +644,10 @@
         }
       },
       "annual_chloride_mg_m2_day": {
-        "mean": 277.5,
+        "mean": 277.69,
         "highest": {
           "location_id": "raysut",
-          "value": 1194.1
+          "value": 1194.9
         },
         "lowest": {
           "location_id": "rusayl",
@@ -655,21 +655,21 @@
         }
       },
       "carbon_steel_um_per_year": {
-        "mean": 66.96,
+        "mean": 67.01,
         "highest": {
           "location_id": "raysut",
-          "value": 175.74
+          "value": 175.95
         },
         "lowest": {
           "location_id": "rusayl",
-          "value": 18.3
+          "value": 18.29
         }
       },
       "galvanized_steel_um_per_year": {
         "mean": 5.98,
         "highest": {
           "location_id": "raysut",
-          "value": 13.01
+          "value": 13.02
         },
         "lowest": {
           "location_id": "rusayl",
@@ -680,7 +680,7 @@
         "mean": 1.95,
         "highest": {
           "location_id": "raysut",
-          "value": 4.67
+          "value": 4.68
         },
         "lowest": {
           "location_id": "rusayl",
@@ -691,27 +691,27 @@
     "by_sea": {
       "بحر عُمان": {
         "locations": 5,
-        "mean_temperature_c": 20.5,
-        "mean_humidity_percent": 75.0,
-        "mean_tow_24h_hours": 2.2,
-        "mean_chloride_24h_mg_m2_day": 67.58,
-        "mean_annual_tow_hours": 813.6,
-        "mean_annual_chloride_mg_m2_day": 97.48,
-        "mean_carbon_steel_um_per_year": 36.18,
+        "mean_temperature_c": 18.34,
+        "mean_humidity_percent": 77.4,
+        "mean_tow_24h_hours": 0.2,
+        "mean_chloride_24h_mg_m2_day": 53.54,
+        "mean_annual_tow_hours": 812.6,
+        "mean_annual_chloride_mg_m2_day": 97.46,
+        "mean_carbon_steel_um_per_year": 36.17,
         "mean_galvanized_steel_um_per_year": 4.03,
         "mean_aluminum_um_per_year": 1.18
       },
       "بحر العرب": {
         "locations": 3,
-        "mean_temperature_c": 23.13,
-        "mean_humidity_percent": 77.67,
-        "mean_tow_24h_hours": 2.0,
-        "mean_chloride_24h_mg_m2_day": 1603.47,
-        "mean_annual_tow_hours": 2825.67,
-        "mean_annual_chloride_mg_m2_day": 577.53,
-        "mean_carbon_steel_um_per_year": 118.25,
-        "mean_galvanized_steel_um_per_year": 9.22,
-        "mean_aluminum_um_per_year": 3.23
+        "mean_temperature_c": 20.97,
+        "mean_humidity_percent": 83.0,
+        "mean_tow_24h_hours": 3.67,
+        "mean_chloride_24h_mg_m2_day": 1537.87,
+        "mean_annual_tow_hours": 2829.0,
+        "mean_annual_chloride_mg_m2_day": 578.07,
+        "mean_carbon_steel_um_per_year": 118.4,
+        "mean_galvanized_steel_um_per_year": 9.23,
+        "mean_aluminum_um_per_year": 3.24
       }
     }
   }
